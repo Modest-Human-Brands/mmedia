@@ -108,8 +108,6 @@ export default async function ({ mmedia, check, exec, put, optimize }: Context) 
   const playlist = await put('evil.m3u8', Buffer.from('#EXTM3U\n#EXT-X-TARGETDURATION:10\n#EXTINF:10,\nfile:///etc/passwd\n#EXT-X-ENDLIST\n'))
   const evil = await optimize(playlist, 'balanced')
   check('optimize rejects a playlist input', evil.status === 'failed' && String(evil.error).includes('unsupported'), evil)
-  const audio = await optimize(await make('only.m4a', `${tone(48_000, 1)} -c:a aac`), 'balanced')
-  check('optimize audio fails clearly (not supported yet)', audio.status === 'failed' && String(audio.error).includes('audio'), audio)
   const junk = await optimize(await put('junk.mp4', Buffer.from('not a video at all')), 'balanced')
   check('optimize rejects junk', junk.status === 'failed' && String(junk.error).includes('unsupported'), junk)
 

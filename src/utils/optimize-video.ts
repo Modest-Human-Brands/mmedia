@@ -1,55 +1,18 @@
 import { execa } from 'execa'
 import { rename, rm, stat } from 'node:fs/promises'
 
+import { LOSSLESS_AUDIO, MAX_OPUS_CHANNELS, opusArgs, targetKbps } from './audio-codec'
 import encodeLock from './encode-lock'
+import optimizeAudio from './optimize-audio'
+import probeMedia, { SAFE_INPUT, videoStreams, type ProbeStream } from './media-probe'
 import { PermanentError } from './safe-download'
 import type { OptimizeInput, OptimizeOutput, OptimizePreset } from './optimize-job'
 
 const VIDEO_CRF: Record<OptimizePreset, number> = { lossless: 20, balanced: 30, compressed: 40 }
-/** Opus bitrate for a stereo track; scaled by channel count */
-const AUDIO_KBPS: Record<OptimizePreset, number> = { lossless: 192, balanced: 128, compressed: 64 }
 const SVT_PRESET = '6'
 
-// Only self-contained containers. Playlists (HLS, DASH, concat) could make ffmpeg read other files or URLs.
-const DEMUXERS = 'mov,matroska,webm,avi,mpegts,flv,asf,mpeg,ogg'
-const SAFE_INPUT = ['-protocol_whitelist', 'file', '-format_whitelist', DEMUXERS]
-
 const MP4_AUDIO = new Set(['aac', 'opus', 'mp3', 'ac3', 'eac3', 'alac', 'flac'])
-const LOSSLESS_AUDIO = /^(flac|alac|pcm_[su](8|16|24)(le|be)?)$/
 const TEXT_SUBTITLES = new Set(['mov_text', 'subrip', 'webvtt'])
-
-interface ProbeStream {
-  index: number
-  codec_type: string
-  codec_name?: string
-  width?: number
-  height?: number
-  pix_fmt?: string
-  field_order?: string
-  avg_frame_rate?: string
-  bit_rate?: string
-  channels?: number
-  color_range?: string
-  color_space?: string
-  color_transfer?: string
-  color_primaries?: string
-  disposition?: { attached_pic?: number }
-  side_data_list?: { side_data_type?: string; rotation?: number }[]
-}
-
-interface Probe {
-  format: { format_name: string; duration?: string }
-  streams: ProbeStream[]
-}
-
-async function probe(path: string): Promise<Probe> {
-  try {
-    const { stdout } = await execa('ffprobe', ['-v', 'error', ...SAFE_INPUT, '-print_format', 'json', '-show_format', '-show_streams', path])
-    return JSON.parse(stdout)
-  } catch {
-    throw new PermanentError('unsupported media type')
-  }
-}
 
 function sourceType(formatName: string) {
   if (formatName.includes('mp4')) return { format: 'mp4', contentType: 'video/mp4' }
@@ -94,18 +57,15 @@ function audioArgs(streams: ProbeStream[], preset: OptimizePreset) {
   return streams.flatMap((stream, i) => {
     const codec = stream.codec_name ?? ''
     const channels = stream.channels ?? 2
-    const targetKbps = Math.round((AUDIO_KBPS[preset] * channels) / 2)
     const sourceKbps = Number(stream.bit_rate ?? 0) / 1000
     const map = ['-map', `0:${stream.index}`]
     const copy = [...map, `-c:a:${i}`, 'copy']
 
-    if (preset === 'lossless' && LOSSLESS_AUDIO.test(codec)) return codec.startsWith('pcm_') ? [...map, `-c:a:${i}`, 'flac'] : copy
-    if (MP4_AUDIO.has(codec) && sourceKbps > 0 && sourceKbps <= targetKbps) return copy
-    // libopus addresses at most 8 channels
-    if (channels > 8) return copy
+    if (preset === 'lossless' && LOSSLESS_AUDIO.test(codec)) return /^pcm_[su](8|16|24)/.test(codec) ? [...map, `-c:a:${i}`, 'flac'] : copy
+    if (MP4_AUDIO.has(codec) && sourceKbps > 0 && sourceKbps <= targetKbps(preset, channels)) return copy
+    if (channels > MAX_OPUS_CHANNELS) return copy
 
-    const surround = channels > 2 ? [`-mapping_family:a:${i}`, '1', `-filter:a:${i}`, 'aformat=channel_layouts=7.1|6.1|5.1|5.0|quad|3.0'] : []
-    return [...map, `-c:a:${i}`, 'libopus', `-b:a:${i}`, `${targetKbps}k`, ...surround]
+    return [...map, ...opusArgs(i, channels, preset)]
   })
 }
 
@@ -114,11 +74,12 @@ function audioArgs(streams: ProbeStream[], preset: OptimizePreset) {
  * colour. When that cannot be kept, or the result is not smaller, the original becomes the output.
  */
 export default async function optimizeVideo(sourcePath: string, directory: string, preset: OptimizePreset) {
-  const { format, streams } = await probe(sourcePath)
-  const videos = streams.filter((stream) => stream.codec_type === 'video' && !stream.disposition?.attached_pic)
+  const probe = await probeMedia(sourcePath)
+  const { format, streams } = probe
+  const videos = videoStreams(probe)
   const video = videos[0]
   if (!video?.width || !video.height) {
-    if (streams.some((stream) => stream.codec_type === 'audio')) throw new PermanentError('unsupported media type: audio is not supported yet')
+    if (streams.some((stream) => stream.codec_type === 'audio')) return optimizeAudio(sourcePath, directory, preset, probe)
     throw new PermanentError('unsupported media type')
   }
 

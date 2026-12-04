@@ -1,5 +1,6 @@
 // /optimize checks (images). Sources are served by the drive stub, which mmedia reaches as http://drive:3004.
 import sharp from 'sharp'
+import audioChecks from './optimize-audio'
 import videoChecks from './optimize-video'
 
 interface Context {
@@ -145,6 +146,7 @@ export default async function ({ mmedia, check, waitFor, exec, driveStub }: Cont
   check('optimize download without api key -> 401', (await mmedia(`/optimize/${unknown}/download`, {}, null)).status === 401)
 
   await videoChecks({ mmedia, check, waitFor, exec, put, optimize })
+  await audioChecks({ mmedia, check, exec, put, optimize })
 
   // A real public HTTPS source exercises the address-pinned TLS path (needs internet access)
   if (process.env.E2E_PUBLIC_URL) {

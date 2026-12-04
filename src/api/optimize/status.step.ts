@@ -18,13 +18,15 @@ export const config = {
           createdAt: z.string(),
           input: z
             .object({
-              type: z.enum(['image', 'video']),
+              type: z.enum(['image', 'video', 'audio']),
               size: z.number(),
               format: z.string(),
-              width: z.number(),
-              height: z.number(),
+              width: z.number().optional(),
+              height: z.number().optional(),
               duration: z.number().optional(),
               frameRate: z.number().optional(),
+              channels: z.number().optional(),
+              sampleRate: z.number().optional(),
             })
             .optional(),
           output: z
