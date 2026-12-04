@@ -1,0 +1,25 @@
+$kind: http-request
+description: 'Transform without x-api-key is rejected.'
+url: '{{base_url}}/media/transform'
+method: POST
+headers:
+  Content-Type: application/json
+body:
+  type: json
+  content: |-
+    {
+      "taskType": "transform:image",
+      "payload": {
+        "cacheKey": "image/s_100x100/sample.webp",
+        "mediaOriginId": "sample.jpg",
+        "modifiers": { "s": "100x100", "format": "webp" }
+      }
+    }
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test("Status code is 401", function () {
+          pm.response.to.have.status(401);
+      });
+    language: text/javascript
+order: 1600

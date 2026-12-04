@@ -1,0 +1,51 @@
+import { stateManager, http, type Handlers, type StepConfig } from 'motia'
+import { z } from 'zod'
+import { isJobId, OPTIMIZE_PRESETS, OPTIMIZE_STATE, type OptimizeJob } from 'src/utils/optimize-job'
+import requireApiKey from 'src/utils/require-api-key'
+
+export const config = {
+  name: 'OptimizeStatus',
+  description: 'State of one optimize job',
+  flows: ['optimize-flow'],
+  triggers: [
+    http('GET', '/optimize/:jobId', {
+      middleware: [requireApiKey],
+      responseSchema: {
+        200: z.object({
+          jobId: z.string(),
+          status: z.enum(['queued', 'processing', 'completed', 'failed']),
+          preset: z.enum(OPTIMIZE_PRESETS),
+          createdAt: z.string(),
+          input: z.object({ size: z.number(), format: z.string(), width: z.number(), height: z.number() }).optional(),
+          output: z.object({ size: z.number(), format: z.string(), contentType: z.string(), passthrough: z.boolean(), reason: z.string().optional() }).optional(),
+          downloadUrl: z.string().optional(),
+          error: z.string().optional(),
+        }),
+        401: z.object({ error: z.string() }),
+        404: z.object({ error: z.string() }),
+      },
+    }),
+  ],
+} as const satisfies StepConfig
+
+export const handler: Handlers<typeof config> = async ({ request }) => {
+  const jobId = request.pathParams.jobId ?? ''
+  const job = isJobId(jobId) ? await stateManager.get<OptimizeJob>(OPTIMIZE_STATE, jobId) : null
+  if (!job) return { status: 404, body: { error: 'Unknown job' } }
+
+  const { status, preset, createdAt, input, output, error } = job
+  return {
+    status: 200,
+    body: {
+      jobId,
+      status,
+      preset,
+      createdAt,
+      input,
+      // The server-side path stays private
+      output: output && { size: output.size, format: output.format, contentType: output.contentType, passthrough: output.passthrough, reason: output.reason },
+      downloadUrl: status === 'completed' ? `/optimize/${jobId}/download` : undefined,
+      error,
+    },
+  }
+}

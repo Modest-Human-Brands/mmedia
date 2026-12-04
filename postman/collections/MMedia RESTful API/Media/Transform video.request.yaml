@@ -1,0 +1,33 @@
+$kind: http-request
+description: 'Queues a DASH transcode (no upscaling; audio is optional) and waits up to 30s. Longer clips return 504 while the job keeps running. Video jobs run one at a time.'
+url: '{{base_url}}/media/transform'
+method: POST
+headers:
+  x-api-key: '{{api_key}}'
+  Content-Type: application/json
+body:
+  type: json
+  content: |-
+    {
+      "taskType": "transform:video",
+      "payload": {
+        "cacheKey": "video/dash/sample",
+        "mediaOriginId": "sample.mp4",
+        "modifiers": {}
+      }
+    }
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test("Status code is 200", function () {
+          pm.response.to.have.status(200);
+      });
+
+      pm.test("Body points at a DASH manifest", function () {
+          const body = pm.response.json();
+          pm.expect(body.streamPath).to.include(".mpd");
+          pm.expect(body.contentType).to.eql("application/dash+xml");
+          pm.expect(body.byteLength).to.be.above(0);
+      });
+    language: text/javascript
+order: 1500

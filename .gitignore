@@ -387,6 +387,7 @@ target
 .vscode
 .mypy*
 test*
+!test/
 .DS_Store
 
 # Static

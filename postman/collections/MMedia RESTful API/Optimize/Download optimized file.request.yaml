@@ -1,0 +1,19 @@
+$kind: http-request
+description: "Streams the single optimized file from the service's filesystem."
+url: '{{base_url}}/optimize/{{job_id}}/download'
+method: GET
+headers:
+  x-api-key: '{{api_key}}'
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test("Status code is 200", function () {
+          pm.response.to.have.status(200);
+      });
+
+      pm.test("Is a media file attachment", function () {
+          pm.expect(pm.response.headers.get("Content-Type")).to.match(/^(image|video|audio)\//);
+          pm.expect(pm.response.headers.get("Content-Disposition")).to.include("attachment");
+      });
+    language: text/javascript
+order: 3000

@@ -1,0 +1,23 @@
+$kind: http-request
+description: 'Job state: queued, processing, completed or failed. A completed job carries sizes, format and downloadUrl.'
+url: '{{base_url}}/optimize/{{job_id}}'
+method: GET
+headers:
+  x-api-key: '{{api_key}}'
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test("Status code is 200", function () {
+          pm.response.to.have.status(200);
+      });
+
+      pm.test("Body has a known state", function () {
+          const body = pm.response.json();
+          pm.expect(body.status).to.be.oneOf(["queued", "processing", "completed", "failed"]);
+          if (body.status === "completed") {
+              pm.expect(body.downloadUrl).to.be.a("string");
+              pm.expect(body.output.size).to.be.at.most(body.input.size);
+          }
+      });
+    language: text/javascript
+order: 2000

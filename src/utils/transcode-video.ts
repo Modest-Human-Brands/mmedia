@@ -26,8 +26,36 @@ const CODECS = [
   { name: 'avc', sw: 'libx264', hw: ['h264_nvenc', 'h264_qsv'] },
 ]
 
+interface Source {
+  height: number
+  hasAudio: boolean
+}
+
+/** Display height (rotation applied, as ffmpeg autorotates) and whether there is an audio track. */
+async function probeSource(filePath: string): Promise<Source> {
+  const { stdout } = await execa('ffprobe', ['-v', 'error', '-print_format', 'json', '-show_streams', filePath])
+  const { streams } = JSON.parse(stdout) as { streams: { codec_type: string; width?: number; height?: number; side_data_list?: { rotation?: number }[] }[] }
+  const video = streams.find((stream) => stream.codec_type === 'video')
+  if (!video?.width || !video.height) throw new Error(`No video stream found in file: ${filePath}`)
+
+  const rotation = video.side_data_list?.find((data) => data.rotation !== undefined)?.rotation ?? 0
+  return {
+    height: Math.abs(rotation) % 180 === 90 ? video.width : video.height,
+    hasAudio: streams.some((stream) => stream.codec_type === 'audio'),
+  }
+}
+
+/** Ladder rungs that do not upscale the source; a source below the smallest rung keeps its own height. */
+function selectVariants(sourceHeight: number) {
+  const fitting = VIDEO_VARIANTS.filter((variant) => variant.height <= sourceHeight)
+  if (fitting.length > 0) return fitting
+  return [{ ...VIDEO_VARIANTS.at(-1)!, height: sourceHeight - (sourceHeight % 2) }]
+}
+
 /** Builds the ffmpeg arguments for the given set of usable hardware encoders (empty set = software only). */
-function buildArgs(absoluteFilePath: string, outputName: string, functionalHw: Set<string>) {
+function buildArgs(absoluteFilePath: string, outputName: string, functionalHw: Set<string>, source: Source) {
+  const variants = selectVariants(source.height)
+  const audioVariants = source.hasAudio ? AUDIO_VARIANTS : []
   const chosen: Record<string, string> = {}
 
   const ffmpegArgs: string[] = ['-y']
@@ -38,7 +66,7 @@ function buildArgs(absoluteFilePath: string, outputName: string, functionalHw: S
   ffmpegArgs.push('-i', absoluteFilePath)
 
   const filterComplex: string[] = []
-  for (const variant of VIDEO_VARIANTS) {
+  for (const variant of variants) {
     const scaleOutLabel = `vscale_${variant.height}`
     filterComplex.push(`[0:v]scale=trunc(oh*a/2)*2:${variant.height}:flags=lanczos,fps=${FPS}[${scaleOutLabel}]`)
     const splitOutputs = CODECS.map((c) => `[v${variant.height}_${c.name}]`).join('')
@@ -48,7 +76,7 @@ function buildArgs(absoluteFilePath: string, outputName: string, functionalHw: S
 
   let outputStreamIndex = 0
 
-  for (const variant of VIDEO_VARIANTS) {
+  for (const variant of variants) {
     for (const codec of CODECS) {
       const currentIdx = outputStreamIndex
       const inputLabel = `[v${variant.height}_${codec.name}]`
@@ -87,7 +115,7 @@ function buildArgs(absoluteFilePath: string, outputName: string, functionalHw: S
   }
 
   // Audio streams
-  for (const audioVar of AUDIO_VARIANTS) {
+  for (const audioVar of audioVariants) {
     const currentIdx = outputStreamIndex
     ffmpegArgs.push('-map', '0:a:0', `-c:a:${currentIdx}`, 'aac', `-b:a:${currentIdx}`, audioVar.bitrate, `-ac:a:${currentIdx}`, `${audioVar.channels}`, `-ar:a:${currentIdx}`, '48000')
     outputStreamIndex++
@@ -96,11 +124,13 @@ function buildArgs(absoluteFilePath: string, outputName: string, functionalHw: S
   // Adaptation Sets
   const adaptationSets: string[] = []
   for (let i = 0; i < CODECS.length; i++) {
-    const streams = VIDEO_VARIANTS.map((_, resIdx) => i + resIdx * CODECS.length)
+    const streams = variants.map((_, resIdx) => i + resIdx * CODECS.length)
     adaptationSets.push(`id=${i},streams=${streams.join(',')}`)
   }
-  const audioIndices = AUDIO_VARIANTS.map((_, i) => VIDEO_VARIANTS.length * CODECS.length + i)
-  adaptationSets.push(`id=${CODECS.length},streams=${audioIndices.join(',')}`)
+  if (audioVariants.length > 0) {
+    const audioIndices = audioVariants.map((_, i) => variants.length * CODECS.length + i)
+    adaptationSets.push(`id=${CODECS.length},streams=${audioIndices.join(',')}`)
+  }
 
   const mpdFileName = `${outputName}.mpd`
   ffmpegArgs.push(
@@ -124,18 +154,34 @@ function buildArgs(absoluteFilePath: string, outputName: string, functionalHw: S
   return { ffmpegArgs, mpdFileName, chosen }
 }
 
+let queue: Promise<unknown> = Promise.resolve()
+
+/** One video encode at a time per process: a single ladder already fills the CPU, RAM and NVENC sessions. */
+function exclusive<T>(job: () => Promise<T>): Promise<T> {
+  const result = queue.then(job)
+  queue = result.catch(() => {})
+  return result
+}
+
 export default async function (filePath: string, outputDir: string) {
   if (!filePath || typeof filePath !== 'string') throw new Error('Invalid filePath')
 
   const absoluteFilePath = path.resolve(filePath)
   const outputName = path.basename(filePath.split('_').at(-1)!, path.extname(filePath))
 
+  return exclusive(() => encode(absoluteFilePath, outputName, outputDir))
+}
+
+async function encode(absoluteFilePath: string, outputName: string, outputDir: string) {
+  const source = await probeSource(absoluteFilePath)
+
   // Hardware is tried first when available; a failed hardware run is retried once in software
   const hardware = await getFunctionalEncoders()
   const attempts = hardware.size > 0 ? [hardware, new Set<string>()] : [new Set<string>()]
+  let suspects: string[] = []
 
   for (const [index, encoders] of attempts.entries()) {
-    const { ffmpegArgs, mpdFileName, chosen } = buildArgs(absoluteFilePath, outputName, encoders)
+    const { ffmpegArgs, mpdFileName, chosen } = buildArgs(absoluteFilePath, outputName, encoders, source)
     const usedHardware = Object.values(chosen).filter((encoder) => encoders.has(encoder))
 
     await logEncoders(
@@ -151,6 +197,8 @@ export default async function (filePath: string, outputDir: string) {
       }
 
       await execa('ffmpeg', ffmpegArgs, { cwd: outputDir })
+      // Software succeeded where hardware failed, so the hardware (not the input) was at fault
+      markEncodersFailed(suspects)
       return { success: true, mpdFile: path.join(outputDir, mpdFileName) }
     } catch (error) {
       if (usedHardware.length === 0 || index === attempts.length - 1) {
@@ -159,7 +207,7 @@ export default async function (filePath: string, outputDir: string) {
       }
 
       logger.warn(`Hardware encode failed (${usedHardware.join(', ')}); retrying with software encoders`, { error: error instanceof Error ? error.message.slice(-500) : String(error) })
-      markEncodersFailed(usedHardware)
+      suspects = usedHardware
     }
   }
 

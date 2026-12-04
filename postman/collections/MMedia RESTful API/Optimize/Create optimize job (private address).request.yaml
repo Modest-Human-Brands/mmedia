@@ -1,0 +1,19 @@
+$kind: http-request
+description: 'URLs resolving to private or link-local addresses are rejected.'
+url: '{{base_url}}/optimize'
+method: POST
+headers:
+  x-api-key: '{{api_key}}'
+  Content-Type: application/json
+body:
+  type: json
+  content: |-
+    { "url": "http://169.254.169.254/latest/meta-data", "preset": "balanced" }
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test("Status code is 400", function () {
+          pm.response.to.have.status(400);
+      });
+    language: text/javascript
+order: 5000

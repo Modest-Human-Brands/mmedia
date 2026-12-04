@@ -1,0 +1,21 @@
+$kind: http-request
+description: 'Optimize without x-api-key is rejected.'
+url: '{{base_url}}/optimize'
+method: POST
+headers:
+  Content-Type: application/json
+body:
+  type: json
+  content: |-
+    {
+      "url": "{{source_url}}",
+      "preset": "balanced"
+    }
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test("Status code is 401", function () {
+          pm.response.to.have.status(401);
+      });
+    language: text/javascript
+order: 6000

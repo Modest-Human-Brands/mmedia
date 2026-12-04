@@ -1,0 +1,53 @@
+# Fully local end-to-end stack: RustFS (S3) + MDrive stub + the real mmedia image.
+# No cloud services are contacted. Run with: bun run test:e2e
+name: mmedia-e2e
+services:
+  s3:
+    image: rustfs/rustfs:latest
+    environment:
+      RUSTFS_ACCESS_KEY: e2e-access-key
+      RUSTFS_SECRET_KEY: e2e-secret-key
+    volumes:
+      - ../../static/rustfs:/data
+    ports:
+      - '19090:9000'
+      - '19091:9001'
+
+  drive:
+    image: oven/bun:1-debian
+    command: ['bun', '/app/drive-stub.ts']
+    environment:
+      EXPECTED_API_KEY: e2e-drive-key
+    volumes:
+      - ./drive-stub.ts:/app/drive-stub.ts:ro
+    ports:
+      - '13004:3004'
+
+  mmedia:
+    build:
+      context: ../..
+    image: mmedia:e2e
+    depends_on: [s3, drive]
+    ports:
+      - '18111:3111'
+    environment:
+      MOTIA_MMEDIA_API_KEY: e2e-mmedia-key
+      MOTIA_MMEDIA_OPTIMIZE_ALLOW_HOSTS: drive:3004
+      MOTIA_MMEDIA_DRIVE_API_KEY: e2e-drive-key
+      MOTIA_MMEDIA_DRIVE_URL: http://drive:3004
+      MOTIA_MMEDIA_SITE_URL: http://site.test
+      MOTIA_MMEDIA_CDN_HOST: http://cdn.test
+      MOTIA_MMEDIA_DRIVE_S3_ENDPOINT: http://s3:9000
+      MOTIA_MMEDIA_DRIVE_S3_BUCKET: e2e-drive
+      MOTIA_MMEDIA_DRIVE_S3_REGION: us-east-1
+      MOTIA_MMEDIA_DRIVE_S3_ACCESS_KEY_ID: e2e-access-key
+      MOTIA_MMEDIA_DRIVE_S3_SECRET_ACCESS_KEY: e2e-secret-key
+      MOTIA_MMEDIA_CDN_S3_ENDPOINT: http://s3:9000
+      MOTIA_MMEDIA_CDN_S3_BUCKET: e2e-cdn
+      MOTIA_MMEDIA_CDN_S3_REGION: us-east-1
+      MOTIA_MMEDIA_CDN_S3_ACCESS_KEY_ID: e2e-access-key
+      MOTIA_MMEDIA_CDN_S3_SECRET_ACCESS_KEY: e2e-secret-key
+      LIVEKIT_URL: http://livekit.invalid
+      LIVEKIT_API_KEY: test
+      LIVEKIT_API_SECRET: test-secret-test-secret-test-secret
+      MOTIA_MMEDIA_HW_ACCEL: ${E2E_HW_ACCEL:-off}

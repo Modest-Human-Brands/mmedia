@@ -7,3 +7,5 @@ variables:
   api_key: ''
   slug: ''
   device_id: ''
+  job_id: ''
+  source_url: ''

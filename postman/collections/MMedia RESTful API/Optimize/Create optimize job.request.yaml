@@ -1,0 +1,29 @@
+$kind: http-request
+description: 'Fetches any public URL and re-encodes it (images only for now; video and audio jobs fail as unsupported). preset is compressed, balanced or lossless (visually lossless). Resolution and frame rate are kept; the output is never larger than the source.'
+url: '{{base_url}}/optimize'
+method: POST
+headers:
+  x-api-key: '{{api_key}}'
+  Content-Type: application/json
+body:
+  type: json
+  content: |-
+    {
+      "url": "{{source_url}}",
+      "preset": "balanced"
+    }
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test("Status code is 202", function () {
+          pm.response.to.have.status(202);
+      });
+
+      pm.test("Body has a job id", function () {
+          const body = pm.response.json();
+          pm.expect(body.jobId).to.be.a("string").and.not.empty;
+          pm.expect(body.status).to.eql("queued");
+          pm.collectionVariables.set("job_id", body.jobId);
+      });
+    language: text/javascript
+order: 1000
