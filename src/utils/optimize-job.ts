@@ -8,10 +8,13 @@ export const OPTIMIZE_STATE = 'optimize.jobs'
 export const optimizeRequestSchema = z.object({ url: z.string().min(1), preset: z.enum(OPTIMIZE_PRESETS) })
 
 export interface OptimizeInput {
+  type: 'image' | 'video'
   size: number
   format: string
   width: number
   height: number
+  duration?: number
+  frameRate?: number
 }
 
 export interface OptimizeOutput {
@@ -22,6 +25,8 @@ export interface OptimizeOutput {
   extension: string
   passthrough: boolean
   reason?: string
+  /** Anything from the source that the output does not carry */
+  notes?: string[]
 }
 
 export interface OptimizeJob {

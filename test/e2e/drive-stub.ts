@@ -8,6 +8,9 @@ const files = new Map<string, Uint8Array>()
 
 Bun.serve({
   port: 3004,
+  // Large source files for the long /optimize probe (Bun's default is 128 MB)
+  maxRequestBodySize: 4 * 1024 ** 3,
+  idleTimeout: 255,
   async fetch(req) {
     const { pathname } = new URL(req.url)
 

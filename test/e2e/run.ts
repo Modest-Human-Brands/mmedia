@@ -350,7 +350,7 @@ async function main() {
   check('health encoder list matches the mode', EXPECT_NVENC ? health.encoders.nvenc.length === 3 : health.encoders.nvenc.length === 0, health.encoders)
   console.log(`      encoders: ${JSON.stringify(health.encoders)}`)
 
-  await optimizeChecks({ mmedia, check, waitFor, video, driveStub: DRIVE_STUB })
+  await optimizeChecks({ mmedia, check, waitFor, exec, driveStub: DRIVE_STUB })
 
   if (process.env.E2E_PROBES === '1') await probes()
 

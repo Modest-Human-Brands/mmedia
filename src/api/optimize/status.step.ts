@@ -16,8 +16,20 @@ export const config = {
           status: z.enum(['queued', 'processing', 'completed', 'failed']),
           preset: z.enum(OPTIMIZE_PRESETS),
           createdAt: z.string(),
-          input: z.object({ size: z.number(), format: z.string(), width: z.number(), height: z.number() }).optional(),
-          output: z.object({ size: z.number(), format: z.string(), contentType: z.string(), passthrough: z.boolean(), reason: z.string().optional() }).optional(),
+          input: z
+            .object({
+              type: z.enum(['image', 'video']),
+              size: z.number(),
+              format: z.string(),
+              width: z.number(),
+              height: z.number(),
+              duration: z.number().optional(),
+              frameRate: z.number().optional(),
+            })
+            .optional(),
+          output: z
+            .object({ size: z.number(), format: z.string(), contentType: z.string(), passthrough: z.boolean(), reason: z.string().optional(), notes: z.array(z.string()).optional() })
+            .optional(),
           downloadUrl: z.string().optional(),
           error: z.string().optional(),
         }),
@@ -43,7 +55,7 @@ export const handler: Handlers<typeof config> = async ({ request }) => {
       createdAt,
       input,
       // The server-side path stays private
-      output: output && { size: output.size, format: output.format, contentType: output.contentType, passthrough: output.passthrough, reason: output.reason },
+      output: output && { size: output.size, format: output.format, contentType: output.contentType, passthrough: output.passthrough, reason: output.reason, notes: output.notes },
       downloadUrl: status === 'completed' ? `/optimize/${jobId}/download` : undefined,
       error,
     },

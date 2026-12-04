@@ -1,5 +1,5 @@
 $kind: http-request
-description: 'Fetches any public URL and re-encodes it (images only for now; video and audio jobs fail as unsupported). preset is compressed, balanced or lossless (visually lossless). Resolution and frame rate are kept; the output is never larger than the source.'
+description: 'Fetches any public URL and re-encodes it (images become AVIF, videos a single AV1 MP4; audio jobs fail as unsupported for now). preset is compressed, balanced or lossless (visually lossless). Resolution and frame rate are kept; the output is never larger than the source.'
 url: '{{base_url}}/optimize'
 method: POST
 headers:

@@ -23,7 +23,7 @@ export default async function optimizeImage(sourcePath: string, directory: strin
   const meta = await sharp(sourcePath)
     .metadata()
     .catch(() => {
-      throw new PermanentError('unsupported media type: only images can be optimized in this version')
+      throw new PermanentError('unsupported media type')
     })
   const format = meta.format === 'heif' && meta.compression === 'av1' ? 'avif' : (meta.format ?? '')
   const sourceType = SOURCE_TYPES[format]
@@ -31,7 +31,7 @@ export default async function optimizeImage(sourcePath: string, directory: strin
 
   const sourceSize = (await stat(sourcePath)).size
   const rotated = (meta.orientation ?? 1) >= 5
-  const input = { size: sourceSize, format, width: rotated ? meta.height : meta.width, height: rotated ? meta.width : meta.height }
+  const input = { type: 'image' as const, size: sourceSize, format, width: rotated ? meta.height : meta.width, height: rotated ? meta.width : meta.height }
 
   const keepOriginal = async (reason: string) => {
     const path = `${directory}/output.${sourceType.extension}`

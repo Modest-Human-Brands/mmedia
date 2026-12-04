@@ -1,11 +1,12 @@
 // /optimize checks (images). Sources are served by the drive stub, which mmedia reaches as http://drive:3004.
 import sharp from 'sharp'
+import videoChecks from './optimize-video'
 
 interface Context {
   mmedia: (path: string, init?: RequestInit, key?: string | null) => Promise<Response>
   check: (name: string, ok: boolean, detail?: unknown) => void
   waitFor: <T>(label: string, fn: () => Promise<T | undefined>, timeoutMs?: number) => Promise<T | undefined>
-  video: Buffer
+  exec: (script: string, opts?: { allowFail?: boolean }) => Promise<Buffer>
   driveStub: string
 }
 
@@ -20,20 +21,24 @@ async function psnr(a: Buffer, b: Buffer) {
   return sum === 0 ? 99 : 10 * Math.log10(255 ** 2 / (sum / x!.length))
 }
 
-export default async function ({ mmedia, check, waitFor, video, driveStub }: Context) {
+export default async function ({ mmedia, check, waitFor, exec, driveStub }: Context) {
   const put = async (name: string, bytes: Uint8Array) => {
     await fetch(`${driveStub}/files/${name}`, { method: 'PUT', body: bytes })
     return `${INTERNAL}/files/${name}`
   }
   const create = (body: unknown, key?: string | null) => mmedia('/optimize', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }, key)
-  const optimize = async (url: string, preset: string) => {
+  const optimize = async (url: string, preset: string, timeoutMs = 120_000) => {
     const res = await create({ url, preset })
     const created = (await res.json()) as any
     if (res.status !== 202) return { status: 'rejected', error: created }
-    const job = await waitFor(`optimize ${preset}`, async () => {
-      const state = (await (await mmedia(`/optimize/${created.jobId}`)).json()) as any
-      return ['completed', 'failed'].includes(state.status) ? state : undefined
-    })
+    const job = await waitFor(
+      `optimize ${preset}`,
+      async () => {
+        const state = (await (await mmedia(`/optimize/${created.jobId}`)).json()) as any
+        return ['completed', 'failed'].includes(state.status) ? state : undefined
+      },
+      timeoutMs
+    )
     return (job ?? { status: 'timeout' }) as any
   }
   const fetchResult = async (job: any) => {
@@ -113,8 +118,6 @@ export default async function ({ mmedia, check, waitFor, video, driveStub }: Con
   check('optimize leaves a 16-bit image untouched', deepJob.output?.passthrough === true && deepJob.output.format === 'png', deepJob)
 
   // Failures
-  const videoJob = await optimize(await put('clip.mp4', video), 'balanced')
-  check('optimize video fails clearly (not supported yet)', videoJob.status === 'failed' && String(videoJob.error).includes('unsupported'), videoJob)
   const missing = await optimize(`${INTERNAL}/files/missing.jpg`, 'balanced')
   check('optimize missing source fails', missing.status === 'failed' && String(missing.error).includes('404'), missing)
   const redirected = await optimize(`${INTERNAL}/redirect?to=${encodeURIComponent('http://169.254.169.254/latest')}`, 'balanced')
@@ -140,6 +143,8 @@ export default async function ({ mmedia, check, waitFor, video, driveStub }: Con
   const unknown = '00000000-0000-4000-8000-000000000000'
   check('optimize unknown job -> 404', (await mmedia(`/optimize/${unknown}`)).status === 404 && (await mmedia(`/optimize/${unknown}/download`)).status === 404)
   check('optimize download without api key -> 401', (await mmedia(`/optimize/${unknown}/download`, {}, null)).status === 401)
+
+  await videoChecks({ mmedia, check, waitFor, exec, put, optimize })
 
   // A real public HTTPS source exercises the address-pinned TLS path (needs internet access)
   if (process.env.E2E_PUBLIC_URL) {

@@ -2,6 +2,7 @@ import { execa } from 'execa'
 import { logger } from 'motia'
 import path from 'node:path'
 
+import encodeLock from './encode-lock'
 import { getFunctionalEncoders, logEncoders, markEncodersFailed } from './hw-encoders'
 
 const SEGMENT_DURATION = 4
@@ -154,22 +155,13 @@ function buildArgs(absoluteFilePath: string, outputName: string, functionalHw: S
   return { ffmpegArgs, mpdFileName, chosen }
 }
 
-let queue: Promise<unknown> = Promise.resolve()
-
-/** One video encode at a time per process: a single ladder already fills the CPU, RAM and NVENC sessions. */
-function exclusive<T>(job: () => Promise<T>): Promise<T> {
-  const result = queue.then(job)
-  queue = result.catch(() => {})
-  return result
-}
-
 export default async function (filePath: string, outputDir: string) {
   if (!filePath || typeof filePath !== 'string') throw new Error('Invalid filePath')
 
   const absoluteFilePath = path.resolve(filePath)
   const outputName = path.basename(filePath.split('_').at(-1)!, path.extname(filePath))
 
-  return exclusive(() => encode(absoluteFilePath, outputName, outputDir))
+  return encodeLock(() => encode(absoluteFilePath, outputName, outputDir))
 }
 
 async function encode(absoluteFilePath: string, outputName: string, outputDir: string) {
