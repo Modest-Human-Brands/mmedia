@@ -14,6 +14,7 @@ import generateThumbnail from 'src/utils/generate-thumbnail'
 import s3GetFileStream from 'src/utils/s3-get-file-stream'
 import s3Drive from 'src/utils/s3-drive'
 import { logEncoders } from 'src/utils/hw-encoders'
+import 'src/utils/motia-log'
 
 const fs = createStorage({
   driver: fsDriver({ base: './static' }),

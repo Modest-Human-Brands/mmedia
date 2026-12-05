@@ -1,0 +1,25 @@
+# The iii engine, its workers and the app in one container: iii compose --up
+namespace: default
+startup_timeout: 120s
+engine:
+  url: ws://127.0.0.1:49134
+containers:
+  http:
+    worker: package://http
+    version: '0.23.7'
+  state:
+    worker: package://state
+    version: '0.23.5'
+  queue:
+    worker: package://queue
+    version: '0.22.6'
+  cron:
+    worker: package://cron
+    version: '0.22.4'
+  app:
+    worker: path://.
+    start_after: [http, state, queue, cron]
+    # Without this a crashed app stays down while the container keeps running
+    restart: always
+    scripts:
+      run: bun src/iii/app.ts

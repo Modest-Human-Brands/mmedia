@@ -1,5 +1,5 @@
 import { execa } from 'execa'
-import { logger } from 'motia'
+import { log } from './log'
 
 export type HwMode = 'auto' | 'off' | 'nvenc' | 'qsv'
 
@@ -68,8 +68,8 @@ export async function describeEncoders() {
 export async function logEncoders(chosen?: string) {
   try {
     const { mode, nvenc, qsv, failed: failedEncoders } = await describeEncoders()
-    logger.info(`encoders: mode=${mode} nvenc=[${nvenc.join(',')}] qsv=[${qsv.join(',')}] failed=[${failedEncoders.join(',')}]${chosen ? ` chosen=${chosen}` : ''}`)
+    log.info(`encoders: mode=${mode} nvenc=[${nvenc.join(',')}] qsv=[${qsv.join(',')}] failed=[${failedEncoders.join(',')}]${chosen ? ` chosen=${chosen}` : ''}`)
   } catch (error) {
-    logger.warn('Could not detect hardware encoders', { error: error instanceof Error ? error.message : String(error) })
+    log.warn('Could not detect hardware encoders', { error: error instanceof Error ? error.message : String(error) })
   }
 }

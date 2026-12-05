@@ -392,3 +392,5 @@ test*
 
 # Static
 static
+# iii runtime files
+.iii/

@@ -1,9 +1,8 @@
-import { enqueue, stateManager, http, type Handlers, type StepConfig } from 'motia'
-import { randomUUID } from 'node:crypto'
+import { http, type Handlers, type StepConfig } from 'motia'
 import { z } from 'zod'
-import { nameFromUrl, PROCESS_ID, OPTIMIZE_PRESETS, OPTIMIZE_STATE, optimizeRequestSchema, type OptimizeJob } from 'src/utils/optimize-job'
+import optimizeService from 'src/utils/motia-optimize'
+import { optimizeRequestSchema } from 'src/utils/optimize-job'
 import requireApiKey from 'src/utils/require-api-key'
-import { checkUrl, PermanentError } from 'src/utils/safe-download'
 
 export const config = {
   name: 'OptimizeCreate',
@@ -23,24 +22,4 @@ export const config = {
   enqueues: ['media.optimize'],
 } as const satisfies StepConfig
 
-export const handler: Handlers<typeof config> = async ({ request }) => {
-  const parsed = optimizeRequestSchema.safeParse(request.body)
-  if (!parsed.success) return { status: 400, body: { error: `Body must be { url, preset } with preset one of ${OPTIMIZE_PRESETS.join(', ')}` } }
-  const { url, preset } = parsed.data
-
-  let source: URL
-  try {
-    source = (await checkUrl(url)).url
-  } catch (error) {
-    if (error instanceof PermanentError) return { status: 400, body: { error: error.message } }
-    throw error
-  }
-
-  const jobId = randomUUID()
-  const job: OptimizeJob = { jobId, status: 'queued', preset, name: nameFromUrl(source), createdAt: new Date().toISOString(), owner: PROCESS_ID }
-  await stateManager.set(OPTIMIZE_STATE, jobId, job)
-  // The URL travels only on the queue: it may carry a signed token
-  await enqueue({ topic: 'media.optimize', data: { jobId, url } })
-
-  return { status: 202, body: { jobId, status: 'queued' as const, statusUrl: `/optimize/${jobId}` } }
-}
+export const handler: Handlers<typeof config> = async ({ request }) => optimizeService.create(request.body)

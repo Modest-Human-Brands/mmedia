@@ -5,16 +5,26 @@
 //   E2E_PROBES=1         also runs the load and bad-input probes
 //   E2E_OPS=1            also runs the /optimize restart, time limit and expiry checks (restarts mmedia; ~10 min)
 //   E2E_KEEP=1           leaves the stack running
+//   E2E_RUNTIME=iii      tests the iii image (Dockerfile.iii): only the routes ported so far
 import { AwsClient } from 'aws4fetch'
 import { join } from 'node:path'
 import sharp from 'sharp'
+import iiiChecks from './iii'
 import optimizeChecks from './optimize'
 import operationChecks from './optimize-operations'
 
 const dir = import.meta.dir
 const GPU = process.env.E2E_GPU === '1'
 const HW_ACCEL = process.env.E2E_HW_ACCEL || 'off'
-const compose = ['docker', 'compose', '-f', join(dir, 'docker-compose.yml'), ...(GPU ? ['-f', join(dir, '../../docker-compose.gpu.yml')] : [])]
+const III = process.env.E2E_RUNTIME === 'iii'
+const compose = [
+  'docker',
+  'compose',
+  '-f',
+  join(dir, 'docker-compose.yml'),
+  ...(III ? ['-f', join(dir, 'docker-compose.iii.yml')] : []),
+  ...(GPU ? ['-f', join(dir, '../../docker-compose.gpu.yml')] : []),
+]
 const EXPECT_NVENC = GPU && HW_ACCEL !== 'off'
 const EXPECTED_ENCODERS = EXPECT_NVENC ? 'av1:av1_nvenc,hevc:hevc_nvenc,vp9:libvpx-vp9,avc:h264_nvenc' : 'av1:libsvtav1,hevc:libx265,vp9:libvpx-vp9,avc:libx264'
 
@@ -224,12 +234,47 @@ async function operations() {
   })
 }
 
+async function health() {
+  const report = await getHealth()
+  check('health is public and reports encoders', String(report.status).toLowerCase() === 'ok' && !!report.encoders, report)
+  check('health encoder list matches the mode', EXPECT_NVENC ? report.encoders.nvenc.length === 3 : report.encoders.nvenc.length === 0, report.encoders)
+  console.log(`      encoders: ${JSON.stringify(report.encoders)}`)
+}
+
+async function optimize() {
+  await optimizeChecks({ mmedia, check, waitFor, exec, driveStub: DRIVE_STUB, expectNvenc: EXPECT_NVENC })
+  check('optimize skips the remaining quality steps of a hopeless encode', (await mmediaLogs()).includes('libsvtav1 q20 ssim'))
+  const after = await getHealth()
+  check('optimize jobs did not disable a hardware encoder', after.encoders.failed.length === 0, after.encoders)
+}
+
+/** What the iii image serves so far: /health and /optimize. */
+async function iiiRun() {
+  await health()
+  await optimize()
+  await iiiChecks({
+    mmedia,
+    check,
+    waitFor,
+    exec,
+    driveStub: DRIVE_STUB,
+    baseUrl: MMEDIA,
+    logs: mmediaLogs,
+    restart: async () => {
+      await run([...compose, 'restart', 'mmedia'])
+      await untilHealthy()
+    },
+  })
+  if (process.env.E2E_OPS === '1') await operations()
+}
+
 async function main() {
   console.log(`Mode: GPU override=${GPU ? 'yes' : 'no'}, MOTIA_MMEDIA_HW_ACCEL=${HW_ACCEL}, expected encoders=${EXPECTED_ENCODERS}`)
   console.log('Starting stack (builds the mmedia image)...')
   await run([...compose, 'up', '-d', '--build'])
 
   await untilHealthy()
+  if (III) return iiiRun()
   // RustFS starts with no buckets; creating one that already exists (data persists in ./static/rustfs) is fine
   for (const bucket of [DRIVE_BUCKET, CDN_BUCKET]) {
     await waitFor(`bucket ${bucket}`, async () => ([200, 409].includes((await s3.fetch(`${S3}/${bucket}`, { method: 'PUT' })).status) ? true : undefined), 60_000)
@@ -309,18 +354,15 @@ async function main() {
   check('upload/ copies removed', remainingUploads.length === 0, remainingUploads)
 
   // ---- Duplicate event is idempotent ----
-  const before = (await stubCalls()).length
-  const filename = PHOTO
   await mmedia('/webhook/media/uploads', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(event(uploadKey(PHOTO))) })
   await sleep(1500)
   check('duplicate event keeps processed copy', await s3Head(DRIVE_BUCKET, processedKey(PHOTO)))
-  const dupCalls = await callsFor(filename)
+  const dupCalls = await callsFor(PHOTO)
   check(
     'duplicate event ends in completed, never failed',
     dupCalls.at(-1)?.status === 'completed' && !dupCalls.some((c) => c.status === 'failed'),
     dupCalls.map((c) => c.status)
   )
-  void before
 
   // ---- Metadata route ----
   const mediaId = PHOTO.replace(/\.jpg$/, '')
@@ -369,16 +411,8 @@ async function main() {
   check('no hardware -> software fallback happened', !logs.includes('retrying with software'))
   if (EXPECT_NVENC) check('host GPU encoder was busy during the job', maxEncoder > 0, maxEncoder)
 
-  // ---- Health ----
-  const health = await getHealth()
-  check('health is public and reports encoders', String(health.status).toLowerCase() === 'ok' && !!health.encoders, health)
-  check('health encoder list matches the mode', EXPECT_NVENC ? health.encoders.nvenc.length === 3 : health.encoders.nvenc.length === 0, health.encoders)
-  console.log(`      encoders: ${JSON.stringify(health.encoders)}`)
-
-  await optimizeChecks({ mmedia, check, waitFor, exec, driveStub: DRIVE_STUB, expectNvenc: EXPECT_NVENC })
-  check('optimize skips the remaining quality steps of a hopeless encode', (await mmediaLogs()).includes('libsvtav1 q20 ssim'))
-  const afterOptimize = await getHealth()
-  check('optimize jobs did not disable a hardware encoder', afterOptimize.encoders.failed.length === 0, afterOptimize.encoders)
+  await health()
+  await optimize()
 
   if (process.env.E2E_PROBES === '1') await probes()
   if (process.env.E2E_OPS === '1') await operations()

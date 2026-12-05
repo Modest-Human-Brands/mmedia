@@ -1,0 +1,14 @@
+# Seed of the queue worker's settings, used when the container has none yet.
+id: default-queue
+name: Queue
+description: 'Durable queue worker settings: transport persistence and named function queues.'
+metadata:
+  ui_form: queue
+value:
+  adapter:
+    name: builtin
+    config:
+      # Job messages carry source URLs, which may hold signed tokens: never write them to disk
+      store_method: in_memory
+  queue_configs: {}
+  subscriber_retention_ms: 30000

@@ -1,6 +1,7 @@
 import { http, type Handlers, type StepConfig } from 'motia'
 import { z } from 'zod'
-import { describeEncoders } from 'src/utils/hw-encoders'
+import healthReport from 'src/utils/health'
+import 'src/utils/motia-log'
 
 export const config = {
   name: 'HealthCheck',
@@ -29,19 +30,4 @@ export const config = {
   enqueues: [],
 } as const satisfies StepConfig
 
-export const handler: Handlers<typeof config> = async (_) => {
-  // com.docker.compose.service || com.docker.swarm.task.name
-  const node = import.meta.env.HOSTNAME || 'unknown-node'
-  const encoders = await describeEncoders().catch(() => undefined)
-
-  return {
-    status: 200,
-    body: {
-      status: 'OK',
-      version: import.meta.env.MOTIA_MMEDIA_APP_VERSION,
-      buildTime: import.meta.env.MOTIA_MMEDIA_APP_BUILD_TIME,
-      node,
-      encoders,
-    },
-  }
-}
+export const handler: Handlers<typeof config> = async (_) => ({ status: 200, body: await healthReport() })

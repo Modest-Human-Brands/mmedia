@@ -1,0 +1,21 @@
+# Seed of the HTTP worker's settings, used when the container has none yet.
+id: default-http
+name: HTTP
+description: HTTP server settings — host/port binding, CORS, request timeout, concurrency limit, and global middleware.
+metadata:
+  ui_form: http
+value:
+  concurrency_request_limit: 1024
+  cors:
+    allowed_origins:
+      - '*'
+    allowed_methods:
+      - GET
+      - POST
+      - PUT
+      - DELETE
+      - OPTIONS
+  default_timeout: 30000
+  host: 0.0.0.0
+  middleware: []
+  port: 3111

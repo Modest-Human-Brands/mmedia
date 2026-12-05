@@ -1,6 +1,7 @@
-import { stateManager, http, type Handlers, type StepConfig } from 'motia'
+import { http, type Handlers, type StepConfig } from 'motia'
 import { z } from 'zod'
-import { isJobId, OPTIMIZE_PRESETS, OPTIMIZE_STAGES, OPTIMIZE_STATE, ttlMs, type OptimizeJob } from 'src/utils/optimize-job'
+import optimizeService from 'src/utils/motia-optimize'
+import { OPTIMIZE_PRESETS, OPTIMIZE_STAGES } from 'src/utils/optimize-job'
 import requireApiKey from 'src/utils/require-api-key'
 
 export const config = {
@@ -55,37 +56,4 @@ export const config = {
   ],
 } as const satisfies StepConfig
 
-export const handler: Handlers<typeof config> = async ({ request }) => {
-  const jobId = request.pathParams.jobId ?? ''
-  const job = isJobId(jobId) ? await stateManager.get<OptimizeJob>(OPTIMIZE_STATE, jobId) : null
-  if (!job) return { status: 404, body: { error: 'Unknown job' } }
-
-  const { status, preset, createdAt, progress, finishedAt, input, output, error } = job
-  return {
-    status: 200,
-    body: {
-      jobId,
-      status,
-      preset,
-      createdAt,
-      progress: status === 'processing' ? progress : undefined,
-      finishedAt,
-      expiresAt: finishedAt && new Date(Date.parse(finishedAt) + ttlMs()).toISOString(),
-      input,
-      // The server-side path stays private
-      output: output && {
-        size: output.size,
-        format: output.format,
-        contentType: output.contentType,
-        passthrough: output.passthrough,
-        reason: output.reason,
-        notes: output.notes,
-        encoder: output.encoder,
-        quality: output.quality,
-        ssim: output.ssim,
-      },
-      downloadUrl: status === 'completed' ? `/optimize/${jobId}/download` : undefined,
-      error,
-    },
-  }
-}
+export const handler: Handlers<typeof config> = async ({ request }) => optimizeService.status(request.pathParams.jobId ?? '')
