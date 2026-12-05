@@ -1,5 +1,5 @@
-# Builder and runner share the same libc (glibc) so native modules such as sharp
-# resolve to the same binaries in both stages.
+# Every stage uses the same libc (glibc) so native modules such as sharp
+# resolve to the same binaries wherever they were installed.
 FROM oven/bun:1-debian AS builder
 
 WORKDIR /app
@@ -12,13 +12,22 @@ COPY . .
 
 RUN bun run build
 
+# Runtime packages only: no compiler, linter or test tooling in the final image
+FROM oven/bun:1-debian AS deps
+
+WORKDIR /app
+
+COPY package.json bun.lock ./
+
+RUN bun install --frozen-lockfile --production
+
 FROM debian:bookworm-slim AS iii-installer
 
 RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certificates jq && rm -rf /var/lib/apt/lists/*
 
 RUN curl -fsSL https://install.iii.dev/iii/main/install.sh | VERSION=0.10.0 bash
 
-FROM oven/bun:1-debian AS runner
+FROM oven/bun:1-slim AS runner
 
 ARG VERSION
 ARG BUILD_TIME
@@ -36,7 +45,7 @@ WORKDIR /app
 COPY --from=iii-installer /root/.local/bin/iii /usr/local/bin/iii
 
 COPY --from=builder /app/package.json .
-COPY --from=builder /app/node_modules ./node_modules
+COPY --from=deps /app/node_modules ./node_modules
 COPY --from=builder /app/dist ./dist
 COPY iii-config-production.yaml .
 
