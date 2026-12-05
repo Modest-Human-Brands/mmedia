@@ -81,7 +81,15 @@ export async function checkUrl(value: string): Promise<{ url: URL; address?: str
   return { url, address: addresses.find((address) => isIP(address) === 4) ?? addresses[0] }
 }
 
-async function fetchOnce(value: string, destination: string): Promise<void> {
+export interface DownloadOptions {
+  /** Abandons the download; its reason is thrown */
+  signal?: AbortSignal
+  /** Only called when the source states its length */
+  onProgress?: (percent: number) => void
+  attempts?: number
+}
+
+async function fetchOnce(value: string, destination: string, { signal, onProgress }: DownloadOptions): Promise<void> {
   let next = value
   for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
     const { url, address } = await checkUrl(next)
@@ -99,7 +107,7 @@ async function fetchOnce(value: string, destination: string): Promise<void> {
       if (address) target.hostname = isIP(address) === 6 ? `[${address}]` : address
       const response = await fetch(target, {
         redirect: 'manual',
-        signal: controller.signal,
+        signal: signal ? AbortSignal.any([controller.signal, signal]) : controller.signal,
         headers: { 'Accept-Encoding': 'identity', ...(address ? { Host: url.host } : {}) },
         ...(address && url.protocol === 'https:' ? { tls: { serverName: url.hostname } } : {}),
       })
@@ -117,13 +125,17 @@ async function fetchOnce(value: string, destination: string): Promise<void> {
         throw response.status >= 500 || response.status === 429 ? new Error(message) : new PermanentError(message)
       }
 
+      const length = Number(response.headers.get('content-length'))
+      let received = 0
       const progress = new Transform({
         transform(chunk, _encoding, done) {
           keepAlive()
+          received += chunk.length
+          if (length > 0) onProgress?.(Math.min(99, Math.floor((received / length) * 100)))
           done(null, chunk)
         },
       })
-      await pipeline(Readable.fromWeb(response.body as any), progress, createWriteStream(destination))
+      await pipeline(Readable.fromWeb(response.body as any), progress, createWriteStream(destination), { signal })
       return
     } finally {
       clearTimeout(timer)
@@ -133,11 +145,13 @@ async function fetchOnce(value: string, destination: string): Promise<void> {
 }
 
 /** Streams the URL to disk with no size limit; transient failures are retried. */
-export default async function (value: string, destination: string, attempts = 3) {
+export default async function (value: string, destination: string, options: DownloadOptions = {}) {
+  const { signal, attempts = 3 } = options
   for (let attempt = 1; ; attempt++) {
     try {
-      return await fetchOnce(value, destination)
+      return await fetchOnce(value, destination, options)
     } catch (error) {
+      signal?.throwIfAborted()
       if (error instanceof PermanentError || attempt >= attempts) throw error
       await new Promise((resolve) => setTimeout(resolve, 500 * attempt))
     }

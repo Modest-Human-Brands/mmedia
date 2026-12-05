@@ -1,5 +1,5 @@
 $kind: http-request
-description: 'Job state: queued, processing, completed or failed. A completed job carries sizes, format and downloadUrl.'
+description: 'Job state: queued, processing, completed or failed. While processing it carries progress (stage downloading, waiting, encoding or checking, with the percent of that stage when known). A completed job carries sizes, format and downloadUrl. A finished job has finishedAt and expiresAt; after that time the job and its files are deleted and this returns 404. Jobs interrupted by a server restart become failed.'
 url: '{{base_url}}/optimize/{{job_id}}'
 method: GET
 headers:
@@ -14,6 +14,9 @@ scripts:
       pm.test("Body has a known state", function () {
           const body = pm.response.json();
           pm.expect(body.status).to.be.oneOf(["queued", "processing", "completed", "failed"]);
+          if (body.status === "completed" || body.status === "failed") {
+              pm.expect(Date.parse(body.expiresAt)).to.be.above(Date.parse(body.finishedAt));
+          }
           if (body.status === "completed") {
               pm.expect(body.downloadUrl).to.be.a("string");
               pm.expect(body.output.size).to.be.at.most(body.input.size);

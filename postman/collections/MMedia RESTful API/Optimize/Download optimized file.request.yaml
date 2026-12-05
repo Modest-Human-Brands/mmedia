@@ -1,5 +1,5 @@
 $kind: http-request
-description: "Streams the single optimized file from the service's filesystem."
+description: "Streams the single optimized file from the service's filesystem. Returns 404 once the job has expired (24 hours after it finished by default)."
 url: '{{base_url}}/optimize/{{job_id}}/download'
 method: GET
 headers:

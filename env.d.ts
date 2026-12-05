@@ -13,6 +13,12 @@ interface ImportMetaEnv {
   readonly MOTIA_MMEDIA_OPTIMIZE_ALLOW_HOSTS?: string
   /** SSIM the /optimize `lossless` preset must reach (default 0.98) */
   readonly MOTIA_MMEDIA_OPTIMIZE_MIN_SSIM?: string
+  /** Minutes an /optimize encode may make no progress (default 10) */
+  readonly MOTIA_MMEDIA_OPTIMIZE_STALL_MINUTES?: string
+  /** Hours an /optimize job may work in total (default 6) */
+  readonly MOTIA_MMEDIA_OPTIMIZE_MAX_HOURS?: string
+  /** Hours a finished /optimize job and its files are kept (default 24) */
+  readonly MOTIA_MMEDIA_OPTIMIZE_TTL_HOURS?: string
 
   readonly MOTIA_MMEDIA_APP_VERSION: string
   readonly MOTIA_MMEDIA_APP_BUILD_TIME: string

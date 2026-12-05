@@ -36,7 +36,7 @@ export interface Probe {
 /** ffprobe of an untrusted downloaded file. */
 export default async function probeMedia(path: string): Promise<Probe> {
   try {
-    const { stdout } = await execa('ffprobe', ['-v', 'error', ...SAFE_INPUT, '-print_format', 'json', '-show_format', '-show_streams', path])
+    const { stdout } = await execa('ffprobe', ['-v', 'error', ...SAFE_INPUT, '-print_format', 'json', '-show_format', '-show_streams', path], { timeout: 60_000, killSignal: 'SIGKILL' })
     return JSON.parse(stdout)
   } catch {
     throw new PermanentError('unsupported media type')

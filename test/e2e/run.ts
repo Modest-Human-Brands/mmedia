@@ -3,11 +3,13 @@
 //   E2E_GPU=1            adds the repo's docker-compose.gpu.yml override (needs an NVIDIA GPU)
 //   E2E_HW_ACCEL=        off (default) | auto | nvenc
 //   E2E_PROBES=1         also runs the load and bad-input probes
+//   E2E_OPS=1            also runs the /optimize restart, time limit and expiry checks (restarts mmedia; ~10 min)
 //   E2E_KEEP=1           leaves the stack running
 import { AwsClient } from 'aws4fetch'
 import { join } from 'node:path'
 import sharp from 'sharp'
 import optimizeChecks from './optimize'
+import operationChecks from './optimize-operations'
 
 const dir = import.meta.dir
 const GPU = process.env.E2E_GPU === '1'
@@ -40,7 +42,7 @@ function check(name: string, ok: boolean, detail?: unknown) {
 }
 
 async function run(cmd: string[], opts: { allowFail?: boolean } = {}) {
-  const proc = Bun.spawn(cmd, { stdout: 'pipe', stderr: 'pipe' })
+  const proc = Bun.spawn(cmd, { stdout: 'pipe', stderr: 'pipe', env: process.env })
   const [out, err, code] = await Promise.all([new Response(proc.stdout).arrayBuffer(), new Response(proc.stderr).text(), proc.exited])
   if (code !== 0 && !opts.allowFail) throw new Error(`${cmd.join(' ')} failed (${code}): ${err.slice(-800)}`)
   return Buffer.from(out)
@@ -198,13 +200,36 @@ async function probes() {
   check('probe: a bad input does not disable hardware encoders', health.encoders.failed.length === 0, health.encoders)
 }
 
+const untilHealthy = async () => {
+  const healthy = await waitFor('mmedia /health', async () => ((await fetch(`${MMEDIA}/health`)).ok ? true : undefined), 120_000)
+  if (!healthy) throw new Error('mmedia did not become healthy')
+}
+
+async function operations() {
+  await operationChecks({
+    mmedia,
+    check,
+    waitFor,
+    exec,
+    driveStub: DRIVE_STUB,
+    restart: async () => {
+      await run([...compose, 'restart', 'mmedia'])
+      await untilHealthy()
+    },
+    recreate: async (env) => {
+      Object.assign(process.env, env)
+      await run([...compose, 'up', '-d', '--no-deps', 'mmedia'])
+      await untilHealthy()
+    },
+  })
+}
+
 async function main() {
   console.log(`Mode: GPU override=${GPU ? 'yes' : 'no'}, MOTIA_MMEDIA_HW_ACCEL=${HW_ACCEL}, expected encoders=${EXPECTED_ENCODERS}`)
   console.log('Starting stack (builds the mmedia image)...')
   await run([...compose, 'up', '-d', '--build'])
 
-  const healthy = await waitFor('mmedia /health', async () => ((await fetch(`${MMEDIA}/health`)).ok ? true : undefined), 120_000)
-  if (!healthy) throw new Error('mmedia did not become healthy')
+  await untilHealthy()
   // RustFS starts with no buckets; creating one that already exists (data persists in ./static/rustfs) is fine
   for (const bucket of [DRIVE_BUCKET, CDN_BUCKET]) {
     await waitFor(`bucket ${bucket}`, async () => ([200, 409].includes((await s3.fetch(`${S3}/${bucket}`, { method: 'PUT' })).status) ? true : undefined), 60_000)
@@ -356,6 +381,7 @@ async function main() {
   check('optimize jobs did not disable a hardware encoder', afterOptimize.encoders.failed.length === 0, afterOptimize.encoders)
 
   if (process.env.E2E_PROBES === '1') await probes()
+  if (process.env.E2E_OPS === '1') await operations()
 
   // ---- Cleanup of test objects ----
   for (const [bucket, prefix] of [

@@ -1,7 +1,7 @@
 import { enqueue, stateManager, http, type Handlers, type StepConfig } from 'motia'
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
-import { nameFromUrl, OPTIMIZE_PRESETS, OPTIMIZE_STATE, optimizeRequestSchema, type OptimizeJob } from 'src/utils/optimize-job'
+import { nameFromUrl, PROCESS_ID, OPTIMIZE_PRESETS, OPTIMIZE_STATE, optimizeRequestSchema, type OptimizeJob } from 'src/utils/optimize-job'
 import requireApiKey from 'src/utils/require-api-key'
 import { checkUrl, PermanentError } from 'src/utils/safe-download'
 
@@ -37,7 +37,7 @@ export const handler: Handlers<typeof config> = async ({ request }) => {
   }
 
   const jobId = randomUUID()
-  const job: OptimizeJob = { jobId, status: 'queued', preset, name: nameFromUrl(source), createdAt: new Date().toISOString() }
+  const job: OptimizeJob = { jobId, status: 'queued', preset, name: nameFromUrl(source), createdAt: new Date().toISOString(), owner: PROCESS_ID }
   await stateManager.set(OPTIMIZE_STATE, jobId, job)
   // The URL travels only on the queue: it may carry a signed token
   await enqueue({ topic: 'media.optimize', data: { jobId, url } })

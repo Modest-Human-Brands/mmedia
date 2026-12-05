@@ -175,7 +175,7 @@ Intel QSV: pass the render device (`--device /dev/dri`, or uncomment `devices` i
 
 The REST API runs on port `3111` by default (configurable via `iii-config.yaml`).
 
-**Authentication:** every endpoint except `GET /health` requires an `x-api-key` header matching `MOTIA_API_KEY`. Missing or wrong keys return `401 {"error": "Unauthorized"}`. If `MOTIA_API_KEY` is not set, all protected endpoints return 401.
+**Authentication:** every endpoint except `GET /health` requires an `x-api-key` header matching `MOTIA_MMEDIA_API_KEY`. Missing or wrong keys return `401 {"error": "Unauthorized"}`. If `MOTIA_MMEDIA_API_KEY` is not set, all protected endpoints return 401.
 
 | Method | Endpoint                   | Handler Step       | Description                                                          |
 | ------ | -------------------------- | ------------------ | -------------------------------------------------------------------- |
@@ -233,7 +233,7 @@ Finds the processed file in the Drive bucket under the caller's organization (`p
 
 ```bash
 curl -X GET http://localhost:3111/media/photo-00001-0002-0003-000/metadata \
-  -H "x-api-key: $MOTIA_API_KEY" \
+  -H "x-api-key: $MOTIA_MMEDIA_API_KEY" \
   -H "x-org-id: org-1"
 ```
 
@@ -270,7 +270,7 @@ curl -X GET http://localhost:3111/media/photo-00001-0002-0003-000/metadata \
 
 `resolution` is the short side (a 4032x3024 or 3024x4032 photo is `3024p`). `fps` is included for video.
 
-The `metadata` object that `media.process` reports to MDrive (`data.metadata` in the 60% status callback) has the shape `{ kind, format: { width, height, size, duration?, aspectRatio, resolution, ... }, exif?: { camera, lens, shutter, iso, colorProfile, location } }`. `shutter` is a label such as `"1/250"`; `iso` is a number. The flat `camera`, `lens` and `location` fields in `format` are kept for one release. `thumbnailUrl` is built from `MOTIA_SITE_URL`.
+The `metadata` object that `media.process` reports to MDrive (`data.metadata` in the 60% status callback) has the shape `{ kind, format: { width, height, size, duration?, aspectRatio, resolution, ... }, exif?: { camera, lens, shutter, iso, colorProfile, location } }`. `shutter` is a label such as `"1/250"`; `iso` is a number. The flat `camera`, `lens` and `location` fields in `format` are kept for one release. `thumbnailUrl` is built from `MOTIA_MMEDIA_SITE_URL`.
 
 **Error Responses:**
 
@@ -290,7 +290,7 @@ Dispatches a synchronous-wait media transformation task. The handler stores a pe
 
 ```bash
 curl -X POST http://localhost:3111/media/transform \
-  -H "x-api-key: $MOTIA_API_KEY" \
+  -H "x-api-key: $MOTIA_MMEDIA_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
     "taskType": "transform:image",
@@ -347,7 +347,7 @@ Keys outside `upload/` (for example MMedia's own `processed/` writes) return `20
 
 ```bash
 curl -X POST http://localhost:3111/webhook/media/uploads \
-  -H "x-api-key: $MOTIA_API_KEY" \
+  -H "x-api-key: $MOTIA_MMEDIA_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
     "Records": [
@@ -396,12 +396,52 @@ export default {
 }
 ```
 
-Set the worker secrets `MMEDIA_URL` (base URL of this service, no trailing slash) and `API_KEY` (same value as `MOTIA_API_KEY`):
+Set the worker secrets `MMEDIA_URL` (base URL of this service, no trailing slash) and `API_KEY` (same value as `MOTIA_MMEDIA_API_KEY`):
 
 ```bash
 wrangler secret put MMEDIA_URL
 wrangler secret put API_KEY
 ```
+
+---
+
+### Media Optimization Layer
+
+Re-encodes any image, video or audio URL (it does not have to be in S3) into a single smaller file. Results stay on the service's local filesystem, not in S3. All three routes need `x-api-key`.
+
+#### `POST /optimize`
+
+```json
+{ "url": "https://example.com/clip.mp4", "preset": "balanced" }
+```
+
+| Preset       | Result                                                                                                                     |
+| ------------ | -------------------------------------------------------------------------------------------------------------------------- |
+| `lossless`   | Visually lossless: images and video must reach SSIM 0.98 against the source. Lossless audio sources become bit-exact FLAC. |
+| `balanced`   | A little detail lost for a larger saving.                                                                                  |
+| `compressed` | Very small, visibly softer but acceptable.                                                                                 |
+
+- Output: images become AVIF, videos a single AV1 MP4 (no adaptive streams), audio Opus or FLAC.
+- Resolution, frame timing and channel count are kept. The one allowed change: Opus audio is 48 kHz.
+- The output is never larger than the source. When it cannot be kept faithfully or would not shrink, the original is returned with `output.passthrough: true` and a `reason`.
+- The URL must be `http` or `https` and resolve to a public address. There is no file size limit.
+
+**Response `202`:** `{ "jobId": "...", "status": "queued", "statusUrl": "/optimize/..." }`. **`400`:** invalid body or URL.
+
+#### `GET /optimize/:jobId`
+
+`status` is `queued`, `processing`, `completed` or `failed`. While processing, `progress` is `{ "stage": "downloading" | "waiting" | "encoding" | "checking", "percent": 42 }`; the percentage belongs to the current stage only, restarts with each encoding attempt, and is absent when unknown (images, waiting for the video encoder). A completed job has `input`, `output` and `downloadUrl`; a failed one has `error`. Finished jobs carry `finishedAt` and `expiresAt`.
+
+#### `GET /optimize/:jobId/download`
+
+Streams the file. **`409`** while the job is not completed, **`404`** for an unknown or expired job.
+
+#### Lifetime and limits
+
+- A finished job and its files are deleted 24 hours after it finished; its routes then return `404`.
+- A job fails when its encoder makes no progress for 10 minutes, or after 6 hours of work (time waiting for the video encoder does not count).
+- The queue is not persisted: jobs that were queued or processing during a restart are marked `failed` within about a minute and must be submitted again.
+- Job state and files live inside the container (`/app/data`, `/app/static`). Run a single instance; mount both paths as volumes to keep results when the container is recreated.
 
 ---
 
@@ -422,7 +462,7 @@ Initiates an end-to-end streaming session for a given stream slug and device:
 
 ```bash
 curl -X POST http://localhost:3111/stream/start \
-  -H "x-api-key: $MOTIA_API_KEY" \
+  -H "x-api-key: $MOTIA_MMEDIA_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
     "slug": "event-main",
@@ -462,7 +502,7 @@ Lists all active broadcasting rooms from the LiveKit Room Service and computes c
 
 ```bash
 curl -X GET http://localhost:3111/stream \
-  -H "x-api-key: $MOTIA_API_KEY"
+  -H "x-api-key: $MOTIA_MMEDIA_API_KEY"
 ```
 
 **Response (`200 OK`):**
@@ -489,7 +529,7 @@ Fetches status and CDN playback URLs for a specific room (`<slug>_<deviceId>`).
 
 ```bash
 curl -X GET http://localhost:3111/stream/event-main/cam-01 \
-  -H "x-api-key: $MOTIA_API_KEY"
+  -H "x-api-key: $MOTIA_MMEDIA_API_KEY"
 ```
 
 **Response (`200 OK`):**
@@ -516,7 +556,7 @@ Forcibly closes the LiveKit room, disconnects all participants and egress pipeli
 
 ```bash
 curl -X POST http://localhost:3111/stream/stop \
-  -H "x-api-key: $MOTIA_API_KEY" \
+  -H "x-api-key: $MOTIA_MMEDIA_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
     "slug": "event-main",
@@ -551,6 +591,7 @@ Motia orchestrates asynchronous jobs across dedicated worker queues configured i
 | ----------------- | ----------- | ------- | ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `media.process`   | `1`         | `3`     | `MediaProcessor`   | Downloads uploaded file from storage, extracts metadata, standardizes asset filename, uploads to `processed/` path, cleans up temporary source, and sends progress webhooks (60%, 100%). |
 | `media.transform` | `2`         | `3`     | `MediaTransformer` | Executes IPX image resizing/conversion or FFmpeg DASH transcoding, saves output to disk cache, and updates `stateManager` (`media.result`).                                              |
+| `media.optimize`  | `2`         | `3`     | `OptimizeWorker`   | Downloads a URL and re-encodes it to local disk; one video encode at a time. `OptimizeSweep` (cron, every minute) removes expired jobs and fails those lost in a restart.                |
 | `stream.stopped`  | `1`         | `0`     | Event Consumer     | Emitted upon room termination for downstream cleanup.                                                                                                                                    |
 
 ---
@@ -585,30 +626,12 @@ The service is configured via environment variables (loaded through `.env` in de
 | `LIVEKIT_API_SECRET`                      | `string` | Required        | LiveKit server API secret. Shared, unprefixed.                                                                                       |
 | `MOTIA_MMEDIA_HW_ACCEL`                   | `string` | `"auto"`        | Hardware encoder mode: `auto`, `off`, `nvenc` or `qsv`.                                                                              |
 | `MOTIA_MMEDIA_TEST_FAIL_HW`               | `string` | None            | Set to `1` to simulate a hardware failure (testing only).                                                                            |
+| `MOTIA_MMEDIA_OPTIMIZE_ALLOW_HOSTS`       | `string` | None            | Comma-separated hosts `/optimize` may fetch although they are private. Leave unset in production.                                    |
+| `MOTIA_MMEDIA_OPTIMIZE_MIN_SSIM`          | `number` | `0.98`          | SSIM the `lossless` preset must reach.                                                                                               |
+| `MOTIA_MMEDIA_OPTIMIZE_STALL_MINUTES`     | `number` | `10`            | Minutes an `/optimize` encode may make no progress.                                                                                  |
+| `MOTIA_MMEDIA_OPTIMIZE_MAX_HOURS`         | `number` | `6`             | Hours an `/optimize` job may work in total.                                                                                          |
+| `MOTIA_MMEDIA_OPTIMIZE_TTL_HOURS`         | `number` | `24`            | Hours a finished `/optimize` job and its files are kept.                                                                             |
 | `STREAMS_PORT`                            | `number` | `3114`          | Local port for `StreamModule` internal streams adapter.                                                                              |
-
----------------------------------- | -------- | --------------- | ----------------------------------------------------------------------------- |
-| `NODE_ENV` | `string` | `"development"` | Application environment (`development` \| `production`). |
-| `HOSTNAME` | `string` | System hostname | Host node identifier reported by `/health`. |
-| `MOTIA_APP_VERSION` | `string` | None | App version injected into `/health` response. |
-| `MOTIA_APP_BUILD_TIME` | `string` | None | Build timestamp injected into `/health` response. |
-| `MOTIA_DRIVE_S3_ENDPOINT` | `string` | Required | S3 API endpoint for the drive storage bucket. |
-| `MOTIA_DRIVE_S3_BUCKET` | `string` | Required | Bucket name containing incoming uploads and drive assets. |
-| `MOTIA_DRIVE_S3_ACCESS_KEY_ID` | `string` | Required | S3 access key ID for drive bucket operations. |
-| `MOTIA_DRIVE_S3_SECRET_ACCESS_KEY` | `string` | Required | S3 secret access key for drive bucket operations. |
-| `MOTIA_DRIVE_S3_REGION` | `string` | `"auto"` | S3 region for drive bucket operations. |
-| `MOTIA_API_KEY` | `string` | Required | Shared secret expected in the `x-api-key` request header. |
-| `MOTIA_DRIVE_URL` | `string` | Required | Base URL of central drive service (notified at `/webhook/uploads/status`). |
-| `MOTIA_CDN_HOST` | `string` | Required | Public CDN domain (e.g. `https://cdn.example.com`) for master HLS URLs. |
-| `MOTIA_CDN_S3_ENDPOINT` | `string` | Required | S3 API endpoint for public CDN cache bucket. |
-| `MOTIA_CDN_S3_BUCKET` | `string` | Required | Bucket name for CDN cache and live stream outputs. |
-| `MOTIA_CDN_S3_ACCESS_KEY_ID` | `string` | Required | S3 access key ID for CDN bucket operations. |
-| `MOTIA_CDN_S3_SECRET_ACCESS_KEY` | `string` | Required | S3 secret access key for CDN bucket operations. |
-| `MOTIA_CDN_S3_REGION` | `string` | `"auto"` | S3 region for CDN bucket operations. |
-| `MOTIA_LIVEKIT_URL` | `string` | Required | LiveKit SFU server URL including scheme (e.g. `https://livekit.example.com`). |
-| `MOTIA_LIVEKIT_API_KEY` | `string` | Required | LiveKit server API key. |
-| `MOTIA_LIVEKIT_API_SECRET` | `string` | Required | LiveKit server API secret. |
-| `STREAMS_PORT` | `number` | `3114` | Local port for `StreamModule` internal streams adapter. |
 
 ---
 
@@ -650,7 +673,7 @@ bun run docker:start
 
 ### End-to-end test (fully local)
 
-`bun run test:e2e` starts an S3 mock, an MDrive stub and the real mmedia image from `test/e2e/docker-compose.yml`, then uploads synthetic files and checks the whole upload, metadata and transform path (auth, callbacks, `processed/` copy, idempotency, cleanup). No cloud service is contacted. Needs Docker. Set `E2E_KEEP=1` to leave the stack running afterwards.
+`bun run test:e2e` starts a local S3 server (RustFS), an MDrive stub and the real mmedia image from `test/e2e/docker-compose.yml`, then uploads synthetic files and checks the whole upload, metadata and transform path (auth, callbacks, `processed/` copy, idempotency, cleanup). No cloud service is contacted. Needs Docker. Set `E2E_KEEP=1` to leave the stack running afterwards, `E2E_OPS=1` to also check `/optimize` restart recovery, time limits and expiry (about 10 more minutes).
 
 ### Git Commit Conventions
 

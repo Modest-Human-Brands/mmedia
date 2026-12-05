@@ -1,9 +1,26 @@
+import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 
 export const OPTIMIZE_PRESETS = ['compressed', 'balanced', 'lossless'] as const
 export type OptimizePreset = (typeof OPTIMIZE_PRESETS)[number]
 
 export const OPTIMIZE_STATE = 'optimize.jobs'
+export const OPTIMIZE_DIRECTORY = './static/optimize'
+
+/** Identifies this server process: the queue does not survive it, so neither do its unfinished jobs. */
+export const PROCESS_ID = randomUUID()
+
+export const OPTIMIZE_STAGES = ['downloading', 'waiting', 'encoding', 'checking'] as const
+export type OptimizeStage = (typeof OPTIMIZE_STAGES)[number]
+
+export interface OptimizeProgress {
+  stage: OptimizeStage
+  /** Of the current stage only: it restarts with each stage and each encoding attempt */
+  percent?: number
+}
+
+/** How long a finished job and its files are kept. */
+export const ttlMs = () => (Number(import.meta.env.MOTIA_MMEDIA_OPTIMIZE_TTL_HOURS) > 0 ? Number(import.meta.env.MOTIA_MMEDIA_OPTIMIZE_TTL_HOURS) : 24) * 3_600_000
 
 export const optimizeRequestSchema = z.object({ url: z.string().min(1), preset: z.enum(OPTIMIZE_PRESETS) })
 
@@ -42,6 +59,10 @@ export interface OptimizeJob {
   preset: OptimizePreset
   name: string
   createdAt: string
+  /** Process that accepted the job */
+  owner?: string
+  progress?: OptimizeProgress
+  finishedAt?: string
   input?: OptimizeInput
   output?: OptimizeOutput
   error?: string

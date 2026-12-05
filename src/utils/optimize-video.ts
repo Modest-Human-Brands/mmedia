@@ -1,12 +1,13 @@
-import { execa } from 'execa'
 import { rename, rm, stat } from 'node:fs/promises'
 
 import { LOSSLESS_AUDIO, MAX_OPUS_CHANNELS, opusArgs, targetKbps } from './audio-codec'
 import encodeLock from './encode-lock'
 import { getFunctionalEncoders } from './hw-encoders'
+import { JobLimitError, type JobControl } from './job-control'
 import optimizeAudio from './optimize-audio'
 import probeMedia, { SAFE_INPUT, videoStreams, type ProbeStream } from './media-probe'
 import { minimumSsim, NOT_VISUALLY_LOSSLESS, roundSsim } from './quality-gate'
+import runFfmpeg from './run-ffmpeg'
 import { PermanentError } from './safe-download'
 import type { OptimizeInput, OptimizeOutput, OptimizePreset } from './optimize-job'
 
@@ -60,10 +61,10 @@ function encoderArgs(encoder: Encoder, quality: number, tenBit: boolean) {
 }
 
 /** Mean SSIM of every frame of the output against the source (both autorotated). */
-async function videoSsim(output: string, source: string, videoIndex: number) {
+async function videoSsim(output: string, source: string, videoIndex: number, control: JobControl, duration?: number) {
   const graph = `[0:v:0]setpts=PTS-STARTPTS[a];[1:${videoIndex}]setpts=PTS-STARTPTS[b];[a][b]ssim`
-  const { stderr } = await execa('ffmpeg', ['-nostats', '-hide_banner', ...SAFE_INPUT, '-i', output, ...SAFE_INPUT, '-i', source, '-lavfi', graph, '-f', 'null', '-'])
-  const match = /SSIM.*All:([\d.]+)/.exec(stderr)
+  const { stderr } = await runFfmpeg(['-hide_banner', ...SAFE_INPUT, '-i', output, ...SAFE_INPUT, '-i', source, '-lavfi', graph, '-f', 'null', '-'], control, 'checking', duration)
+  const match = /SSIM.*All:([\d.]+)/.exec(String(stderr))
   if (!match) throw new Error('could not measure SSIM')
   return Number(match[1])
 }
@@ -103,13 +104,13 @@ function audioArgs(streams: ProbeStream[], preset: OptimizePreset) {
  * Re-encodes a video to a single AV1 MP4 with the source's resolution, frame timing, bit depth and
  * colour. When that cannot be kept, or the result is not smaller, the original becomes the output.
  */
-export default async function optimizeVideo(sourcePath: string, directory: string, preset: OptimizePreset) {
+export default async function optimizeVideo(sourcePath: string, directory: string, preset: OptimizePreset, control: JobControl) {
   const probe = await probeMedia(sourcePath)
   const { format, streams } = probe
   const videos = videoStreams(probe)
   const video = videos[0]
   if (!video?.width || !video.height) {
-    if (streams.some((stream) => stream.codec_type === 'audio')) return optimizeAudio(sourcePath, directory, preset, probe)
+    if (streams.some((stream) => stream.codec_type === 'audio')) return optimizeAudio(sourcePath, directory, preset, probe, control)
     throw new PermanentError('unsupported media type')
   }
 
@@ -145,7 +146,6 @@ export default async function optimizeVideo(sourcePath: string, directory: strin
   const path = `${directory}/output.mp4`
   const buildArgs = (encoder: Encoder, quality: number) => [
     '-y',
-    '-nostats',
     '-v',
     'error',
     ...SAFE_INPUT,
@@ -174,12 +174,17 @@ export default async function optimizeVideo(sourcePath: string, directory: strin
   const encoders: Encoder[] = (await getFunctionalEncoders()).has('av1_nvenc') ? ['av1_nvenc', 'libsvtav1'] : ['libsvtav1']
   const minimum = minimumSsim(preset)
 
+  // Waiting for the encoder does not count against the job's time limit
+  control.report({ stage: 'waiting' })
+  control.pause()
   const best = await encodeLock(async () => {
+    control.resume()
     for (const encoder of encoders) {
       for (const quality of QUALITY[encoder][preset]) {
         try {
-          await execa('ffmpeg', buildArgs(encoder, quality))
+          await runFfmpeg(buildArgs(encoder, quality), control, 'encoding', input.duration)
         } catch (error) {
+          if (error instanceof JobLimitError) throw error
           // Hardware is not marked as failed here: some inputs are simply outside what NVENC accepts
           console.error(error)
           if (encoder === 'libsvtav1') throw new PermanentError('video encoding failed')
@@ -188,7 +193,7 @@ export default async function optimizeVideo(sourcePath: string, directory: strin
         const { size } = await stat(path)
         if (size >= sourceSize) break
 
-        const ssim = minimum ? await videoSsim(path, sourcePath, video.index) : undefined
+        const ssim = minimum ? await videoSsim(path, sourcePath, video.index, control, input.duration) : undefined
         if (minimum && ssim! < minimum) {
           if (minimum - ssim! <= HOPELESS_GAP[encoder]) continue
           console.log(`optimize: ${encoder} q${quality} ssim ${roundSsim(ssim!)} is too far below ${minimum}, skipping its other quality steps`)

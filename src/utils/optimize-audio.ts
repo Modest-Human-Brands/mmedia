@@ -1,8 +1,9 @@
-import { execa } from 'execa'
 import { readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 
 import { LOSSLESS_AUDIO, MAX_OPUS_CHANNELS, opusArgs, targetKbps } from './audio-codec'
+import { JobLimitError, type JobControl } from './job-control'
 import { SAFE_INPUT, type Probe, type ProbeStream } from './media-probe'
+import runFfmpeg from './run-ffmpeg'
 import { PermanentError } from './safe-download'
 import type { OptimizeInput, OptimizeOutput, OptimizePreset } from './optimize-job'
 
@@ -29,9 +30,9 @@ function fitsFlac(stream: ProbeStream) {
 const escapeMetadata = (value: string) => value.replaceAll(/[#;=\\\n]/g, (character) => `\\${character}`)
 
 /** Ogg has no picture stream: cover art travels as a base64 FLAC picture block inside the tags. */
-async function writeCoverMetadata(sourcePath: string, cover: ProbeStream, directory: string) {
+async function writeCoverMetadata(sourcePath: string, cover: ProbeStream, directory: string, control: JobControl) {
   const imagePath = `${directory}/cover`
-  await execa('ffmpeg', ['-y', '-v', 'error', ...SAFE_INPUT, '-i', sourcePath, '-map', `0:${cover.index}`, '-frames:v', '1', '-c', 'copy', '-f', 'image2', '-update', '1', imagePath])
+  await runFfmpeg(['-y', '-v', 'error', ...SAFE_INPUT, '-i', sourcePath, '-map', `0:${cover.index}`, '-frames:v', '1', '-c', 'copy', '-f', 'image2', '-update', '1', imagePath], control, 'encoding')
   const image = await readFile(imagePath)
   const mime = Buffer.from(cover.codec_name === 'png' ? 'image/png' : 'image/jpeg')
   const uint32 = (value: number) => {
@@ -51,7 +52,7 @@ async function writeCoverMetadata(sourcePath: string, cover: ProbeStream, direct
  * source is optimized with the lossless preset. Otherwise, or when the result is not smaller, the
  * original becomes the output.
  */
-export default async function optimizeAudio(sourcePath: string, directory: string, preset: OptimizePreset, probe: Probe) {
+export default async function optimizeAudio(sourcePath: string, directory: string, preset: OptimizePreset, probe: Probe, control: JobControl) {
   const tracks = probe.streams.filter((stream) => stream.codec_type === 'audio')
   const track = tracks[0]
   if (!track) throw new PermanentError('unsupported media type')
@@ -102,7 +103,7 @@ export default async function optimizeAudio(sourcePath: string, directory: strin
     codecArgs = opusArgs(0, channels, preset)
     if (cover) {
       if (cover.codec_name === 'mjpeg' || cover.codec_name === 'png') {
-        inputs.push('-f', 'ffmetadata', '-i', await writeCoverMetadata(sourcePath, cover, directory))
+        inputs.push('-f', 'ffmetadata', '-i', await writeCoverMetadata(sourcePath, cover, directory, control))
         maps.push('-map_metadata', '1')
       } else notes.push('cover art in this image format was not carried over')
     }
@@ -110,8 +111,9 @@ export default async function optimizeAudio(sourcePath: string, directory: strin
   if (probe.streams.some((stream) => stream.codec_type === 'data' || stream.codec_type === 'subtitle')) notes.push('data or subtitle tracks were not carried over')
 
   try {
-    await execa('ffmpeg', ['-y', '-nostats', '-v', 'error', ...inputs, ...maps, ...codecArgs, path])
+    await runFfmpeg(['-y', '-v', 'error', ...inputs, ...maps, ...codecArgs, path], control, 'encoding', input.duration)
   } catch (error) {
+    if (error instanceof JobLimitError) throw error
     // The message would carry server paths; keep it in the log only
     console.error(error)
     throw new PermanentError('audio encoding failed')
