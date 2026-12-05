@@ -27,6 +27,11 @@ export interface OptimizeOutput {
   extension: string
   passthrough: boolean
   reason?: string
+  encoder?: string
+  /** Encoder constant-quality value used */
+  quality?: number
+  /** Measured similarity to the source, for the gated `lossless` preset */
+  ssim?: number
   /** Anything from the source that the output does not carry */
   notes?: string[]
 }

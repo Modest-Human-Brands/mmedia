@@ -350,7 +350,10 @@ async function main() {
   check('health encoder list matches the mode', EXPECT_NVENC ? health.encoders.nvenc.length === 3 : health.encoders.nvenc.length === 0, health.encoders)
   console.log(`      encoders: ${JSON.stringify(health.encoders)}`)
 
-  await optimizeChecks({ mmedia, check, waitFor, exec, driveStub: DRIVE_STUB })
+  await optimizeChecks({ mmedia, check, waitFor, exec, driveStub: DRIVE_STUB, expectNvenc: EXPECT_NVENC })
+  check('optimize skips the remaining quality steps of a hopeless encode', (await mmediaLogs()).includes('libsvtav1 q20 ssim'))
+  const afterOptimize = await getHealth()
+  check('optimize jobs did not disable a hardware encoder', afterOptimize.encoders.failed.length === 0, afterOptimize.encoders)
 
   if (process.env.E2E_PROBES === '1') await probes()
 

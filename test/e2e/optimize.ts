@@ -8,6 +8,7 @@ interface Context {
   check: (name: string, ok: boolean, detail?: unknown) => void
   waitFor: <T>(label: string, fn: () => Promise<T | undefined>, timeoutMs?: number) => Promise<T | undefined>
   exec: (script: string, opts?: { allowFail?: boolean }) => Promise<Buffer>
+  expectNvenc: boolean
   driveStub: string
 }
 
@@ -22,7 +23,7 @@ async function psnr(a: Buffer, b: Buffer) {
   return sum === 0 ? 99 : 10 * Math.log10(255 ** 2 / (sum / x!.length))
 }
 
-export default async function ({ mmedia, check, waitFor, exec, driveStub }: Context) {
+export default async function ({ mmedia, check, waitFor, exec, driveStub, expectNvenc }: Context) {
   const put = async (name: string, bytes: Uint8Array) => {
     await fetch(`${driveStub}/files/${name}`, { method: 'PUT', body: bytes })
     return `${INTERNAL}/files/${name}`
@@ -73,6 +74,7 @@ export default async function ({ mmedia, check, waitFor, exec, driveStub }: Cont
         bytes.length === job.output.size,
       { status: res.status, headers: Object.fromEntries(res.headers), bytes: bytes.length }
     )
+    if (preset === 'lossless') check('optimize jpeg lossless passes the SSIM gate', job.output.ssim >= 0.98, job.output)
     check(`optimize jpeg ${preset}: resolution and EXIF kept`, meta.width === 800 && meta.height === 600 && !!meta.exif?.includes('TestCam'), {
       width: meta.width,
       height: meta.height,
@@ -145,7 +147,7 @@ export default async function ({ mmedia, check, waitFor, exec, driveStub }: Cont
   check('optimize unknown job -> 404', (await mmedia(`/optimize/${unknown}`)).status === 404 && (await mmedia(`/optimize/${unknown}/download`)).status === 404)
   check('optimize download without api key -> 401', (await mmedia(`/optimize/${unknown}/download`, {}, null)).status === 401)
 
-  await videoChecks({ mmedia, check, waitFor, exec, put, optimize })
+  await videoChecks({ mmedia, check, waitFor, exec, put, optimize, expectNvenc })
   await audioChecks({ mmedia, check, exec, put, optimize })
 
   // A real public HTTPS source exercises the address-pinned TLS path (needs internet access)

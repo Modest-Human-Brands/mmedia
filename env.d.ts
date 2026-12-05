@@ -11,6 +11,8 @@ interface ImportMetaEnv {
   readonly MOTIA_MMEDIA_TEST_FAIL_HW?: string
   /** Comma-separated hosts that /optimize may fetch even though they are private */
   readonly MOTIA_MMEDIA_OPTIMIZE_ALLOW_HOSTS?: string
+  /** SSIM the /optimize `lossless` preset must reach (default 0.98) */
+  readonly MOTIA_MMEDIA_OPTIMIZE_MIN_SSIM?: string
 
   readonly MOTIA_MMEDIA_APP_VERSION: string
   readonly MOTIA_MMEDIA_APP_BUILD_TIME: string

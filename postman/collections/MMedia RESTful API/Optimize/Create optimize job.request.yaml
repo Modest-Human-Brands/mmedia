@@ -1,5 +1,5 @@
 $kind: http-request
-description: 'Fetches any public URL and re-encodes it (images become AVIF, videos a single AV1 MP4, audio Opus, or FLAC for lossless sources on the lossless preset). preset is compressed, balanced or lossless (visually lossless). Resolution and frame rate are kept; the output is never larger than the source.'
+description: 'Fetches any public URL and re-encodes it (images become AVIF, videos a single AV1 MP4, audio Opus, or FLAC for lossless sources on the lossless preset). preset is compressed, balanced or lossless (visually lossless: image and video results must reach SSIM 0.98, otherwise the original is returned). Resolution and frame rate are kept; the output is never larger than the source.'
 url: '{{base_url}}/optimize'
 method: POST
 headers:

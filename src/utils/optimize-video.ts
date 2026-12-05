@@ -3,13 +3,29 @@ import { rename, rm, stat } from 'node:fs/promises'
 
 import { LOSSLESS_AUDIO, MAX_OPUS_CHANNELS, opusArgs, targetKbps } from './audio-codec'
 import encodeLock from './encode-lock'
+import { getFunctionalEncoders } from './hw-encoders'
 import optimizeAudio from './optimize-audio'
 import probeMedia, { SAFE_INPUT, videoStreams, type ProbeStream } from './media-probe'
+import { minimumSsim, NOT_VISUALLY_LOSSLESS, roundSsim } from './quality-gate'
 import { PermanentError } from './safe-download'
 import type { OptimizeInput, OptimizeOutput, OptimizePreset } from './optimize-job'
 
-const VIDEO_CRF: Record<OptimizePreset, number> = { lossless: 20, balanced: 30, compressed: 40 }
+type Encoder = 'av1_nvenc' | 'libsvtav1'
+
+/**
+ * Constant-quality values tried in order; only `lossless` has more than one, stepping up until it passes
+ * the SSIM gate. NVENC values are matched to SVT-AV1's by measured SSIM.
+ */
+const QUALITY: Record<Encoder, Record<OptimizePreset, number[]>> = {
+  libsvtav1: { lossless: [20, 16, 12], balanced: [30], compressed: [40] },
+  av1_nvenc: { lossless: [22, 18, 14], balanced: [30], compressed: [40] },
+}
 const SVT_PRESET = '6'
+/**
+ * An attempt this far below the SSIM gate is not rescued by the encoder's remaining quality steps, so they are
+ * skipped. About 1.7x the largest gap that a later step was measured to close.
+ */
+const HOPELESS_GAP: Record<Encoder, number> = { libsvtav1: 0.04, av1_nvenc: 0.08 }
 
 const MP4_AUDIO = new Set(['aac', 'opus', 'mp3', 'ac3', 'eac3', 'alac', 'flac'])
 const TEXT_SUBTITLES = new Set(['mov_text', 'subrip', 'webvtt'])
@@ -36,6 +52,20 @@ function cannotKeep(video: ProbeStream, videoTracks: number, subtitles: ProbeStr
   if (video.width! % 2 !== 0 || video.height! % 2 !== 0) return 'odd frame dimensions cannot be kept in 4:2:0'
   if (video.side_data_list?.some((data) => data.side_data_type?.includes('DOVI'))) return 'Dolby Vision metadata cannot be kept'
   if (subtitles.some((stream) => !TEXT_SUBTITLES.has(stream.codec_name ?? ''))) return 'a subtitle track cannot be carried into MP4'
+}
+
+function encoderArgs(encoder: Encoder, quality: number, tenBit: boolean) {
+  if (encoder === 'libsvtav1') return ['-c:v:0', encoder, '-preset', SVT_PRESET, '-crf', String(quality), '-pix_fmt', tenBit ? 'yuv420p10le' : 'yuv420p']
+  return ['-c:v:0', encoder, '-preset', 'p6', '-rc', 'vbr', '-cq', String(quality), '-b:v:0', '0', '-pix_fmt', tenBit ? 'p010le' : 'yuv420p']
+}
+
+/** Mean SSIM of every frame of the output against the source (both autorotated). */
+async function videoSsim(output: string, source: string, videoIndex: number) {
+  const graph = `[0:v:0]setpts=PTS-STARTPTS[a];[1:${videoIndex}]setpts=PTS-STARTPTS[b];[a][b]ssim`
+  const { stderr } = await execa('ffmpeg', ['-nostats', '-hide_banner', ...SAFE_INPUT, '-i', output, ...SAFE_INPUT, '-i', source, '-lavfi', graph, '-f', 'null', '-'])
+  const match = /SSIM.*All:([\d.]+)/.exec(stderr)
+  if (!match) throw new Error('could not measure SSIM')
+  return Number(match[1])
 }
 
 function colourArgs(video: ProbeStream) {
@@ -113,7 +143,7 @@ export default async function optimizeVideo(sourcePath: string, directory: strin
   const notes = streams.some((stream) => stream.codec_type === 'data' || stream.codec_type === 'attachment') ? ['data or attachment tracks were not carried over'] : undefined
 
   const path = `${directory}/output.mp4`
-  const args = [
+  const buildArgs = (encoder: Encoder, quality: number) => [
     '-y',
     '-nostats',
     '-v',
@@ -128,14 +158,7 @@ export default async function optimizeVideo(sourcePath: string, directory: strin
     ...covers.flatMap((stream) => ['-map', `0:${stream.index}`]),
     '-map_metadata',
     '0',
-    '-c:v:0',
-    'libsvtav1',
-    '-preset',
-    SVT_PRESET,
-    '-crf',
-    String(VIDEO_CRF[preset]),
-    '-pix_fmt',
-    video.pix_fmt === 'yuv420p10le' ? 'yuv420p10le' : 'yuv420p',
+    ...encoderArgs(encoder, quality, video.pix_fmt === 'yuv420p10le'),
     // Keep every source frame at its own timestamp
     '-fps_mode:v:0',
     'passthrough',
@@ -147,21 +170,52 @@ export default async function optimizeVideo(sourcePath: string, directory: strin
     path,
   ]
 
-  try {
-    await encodeLock(() => execa('ffmpeg', args))
-  } catch (error) {
-    // The message would carry server paths; keep it in the log only
-    console.error(error)
-    throw new PermanentError('video encoding failed')
-  }
+  // NVENC when the node has it (see MOTIA_MMEDIA_HW_ACCEL), with software as the fallback
+  const encoders: Encoder[] = (await getFunctionalEncoders()).has('av1_nvenc') ? ['av1_nvenc', 'libsvtav1'] : ['libsvtav1']
+  const minimum = minimumSsim(preset)
 
-  const size = (await stat(path)).size
-  if (size >= sourceSize) {
-    await rm(path)
-    return keepOriginal('re-encoding would not make the file smaller')
+  const best = await encodeLock(async () => {
+    for (const encoder of encoders) {
+      for (const quality of QUALITY[encoder][preset]) {
+        try {
+          await execa('ffmpeg', buildArgs(encoder, quality))
+        } catch (error) {
+          // Hardware is not marked as failed here: some inputs are simply outside what NVENC accepts
+          console.error(error)
+          if (encoder === 'libsvtav1') throw new PermanentError('video encoding failed')
+          break
+        }
+        const { size } = await stat(path)
+        if (size >= sourceSize) break
+
+        const ssim = minimum ? await videoSsim(path, sourcePath, video.index) : undefined
+        if (minimum && ssim! < minimum) {
+          if (minimum - ssim! <= HOPELESS_GAP[encoder]) continue
+          console.log(`optimize: ${encoder} q${quality} ssim ${roundSsim(ssim!)} is too far below ${minimum}, skipping its other quality steps`)
+          break
+        }
+        return { encoder, quality, size, ssim: ssim && roundSsim(ssim) }
+      }
+    }
+  })
+
+  if (!best) {
+    await rm(path, { force: true })
+    return keepOriginal(minimum ? NOT_VISUALLY_LOSSLESS : 're-encoding would not make the file smaller')
   }
 
   await rm(sourcePath)
-  const output: OptimizeOutput = { path, size, format: 'mp4', contentType: 'video/mp4', extension: 'mp4', passthrough: false, notes }
+  const output: OptimizeOutput = {
+    path,
+    size: best.size,
+    format: 'mp4',
+    contentType: 'video/mp4',
+    extension: 'mp4',
+    passthrough: false,
+    encoder: best.encoder,
+    quality: best.quality,
+    ssim: best.ssim,
+    notes,
+  }
   return { input, output }
 }

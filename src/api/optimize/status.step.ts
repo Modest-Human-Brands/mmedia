@@ -30,7 +30,17 @@ export const config = {
             })
             .optional(),
           output: z
-            .object({ size: z.number(), format: z.string(), contentType: z.string(), passthrough: z.boolean(), reason: z.string().optional(), notes: z.array(z.string()).optional() })
+            .object({
+              size: z.number(),
+              format: z.string(),
+              contentType: z.string(),
+              passthrough: z.boolean(),
+              reason: z.string().optional(),
+              notes: z.array(z.string()).optional(),
+              encoder: z.string().optional(),
+              quality: z.number().optional(),
+              ssim: z.number().optional(),
+            })
             .optional(),
           downloadUrl: z.string().optional(),
           error: z.string().optional(),
@@ -57,7 +67,17 @@ export const handler: Handlers<typeof config> = async ({ request }) => {
       createdAt,
       input,
       // The server-side path stays private
-      output: output && { size: output.size, format: output.format, contentType: output.contentType, passthrough: output.passthrough, reason: output.reason, notes: output.notes },
+      output: output && {
+        size: output.size,
+        format: output.format,
+        contentType: output.contentType,
+        passthrough: output.passthrough,
+        reason: output.reason,
+        notes: output.notes,
+        encoder: output.encoder,
+        quality: output.quality,
+        ssim: output.ssim,
+      },
       downloadUrl: status === 'completed' ? `/optimize/${jobId}/download` : undefined,
       error,
     },

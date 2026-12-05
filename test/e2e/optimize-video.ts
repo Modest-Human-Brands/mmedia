@@ -7,9 +7,11 @@ interface Context {
   exec: (script: string, opts?: { allowFail?: boolean }) => Promise<Buffer>
   put: (name: string, bytes: Uint8Array) => Promise<string>
   optimize: (url: string, preset: string, timeoutMs?: number) => Promise<any>
+  expectNvenc: boolean
 }
 
-export default async function ({ mmedia, check, exec, put, optimize }: Context) {
+export default async function ({ mmedia, check, exec, put, optimize, expectNvenc }: Context) {
+  const encoderName = expectNvenc ? 'av1_nvenc' : 'libsvtav1'
   console.log('\n---- optimize (video) ----')
   const make = async (name: string, args: string) => put(name, await exec(`ffmpeg -y -v error ${args} /tmp/${name} && cat /tmp/${name}`))
   const source = (size: string, seconds: number, rate = '30000/1001') => `-f lavfi -i testsrc2=size=${size}:rate=${rate}:duration=${seconds},noise=alls=6:allf=t`
@@ -27,12 +29,17 @@ export default async function ({ mmedia, check, exec, put, optimize }: Context) 
     return Number(out.toString().split(':')[1])
   }
 
-  const mainUrl = await make('main.mp4', `${source('640x360', 3)} ${tone(48_000, 3)} -ac 2 ${H264} -color_primaries bt709 -color_trc bt709 -colorspace bt709 -c:a aac -b:a 256k`)
+  const mainUrl = await make(
+    'main.mp4',
+    `-f lavfi -i testsrc2=size=640x360:rate=30000/1001:duration=3 ${tone(48_000, 3)} -ac 2 ${H264} -color_primaries bt709 -color_trc bt709 -colorspace bt709 -c:a aac -b:a 256k`
+  )
   const results: Record<string, { size: number; psnr: number }> = {}
   for (const preset of ['lossless', 'balanced', 'compressed']) {
     const job = await optimize(mainUrl, preset)
     check(`optimize video ${preset}: completed as smaller MP4`, job.status === 'completed' && job.output?.format === 'mp4' && !job.output.passthrough && job.output.size < job.input.size, job)
     if (job.status !== 'completed') continue
+    check(`optimize video ${preset}: encoded with ${encoderName}`, job.output.encoder === encoderName, job.output)
+    if (preset === 'lossless') check('optimize video lossless passes the SSIM gate', job.output.ssim >= 0.98, job.output)
     const { format, video, audio } = await inspect(job.jobId)
     check(
       `optimize video ${preset}: single AV1 file, same resolution, frame rate, frame count and colour`,
@@ -103,6 +110,28 @@ export default async function ({ mmedia, check, exec, put, optimize }: Context) 
   const smallUrl = await make('small.mp4', `${source('320x240', 2)} -c:v libx264 -crf 48 -pix_fmt yuv420p`)
   const small = await optimize(smallUrl, 'lossless')
   check('optimize video never returns a larger file (passthrough)', small.output?.passthrough === true && small.output.size === small.input.size && small.output.format === 'mp4', small)
+
+  // Heavy grain cannot be reproduced closely: the gate must either reach the threshold or return the original
+  const grain = await optimize(await make('grain.mp4', `-f lavfi -i testsrc2=size=320x240:rate=25:duration=2,noise=alls=30:allf=t ${H264}`), 'lossless', 300_000)
+  check(
+    'optimize video lossless never ships below the SSIM threshold',
+    grain.status === 'completed' && (grain.output.passthrough ? String(grain.output.reason).includes('visually lossless') : grain.output.ssim >= 0.98),
+    grain
+  )
+  console.log(`      grain: ${grain.output?.passthrough ? 'original returned' : `${grain.output?.encoder} q${grain.output?.quality} ssim ${grain.output?.ssim}`}`)
+
+  // The early stop must not reject a source that only a later quality step can match
+  const late = await optimize(await make('late.mp4', `-f lavfi -i testsrc2=size=640x360:rate=30:duration=2,noise=alls=18:allf=t ${H264}`), 'lossless', 300_000)
+  check('optimize video lossless still reaches the threshold on a later step', late.output?.passthrough === false && late.output.ssim >= 0.98 && late.output.quality < 20, late)
+
+  // Far below the threshold on the first attempt: give up early and return the original
+  const hopeless = await optimize(await make('hopeless.mp4', `-f lavfi -i color=c=gray:size=640x360:rate=30:duration=2,noise=alls=10:allf=t ${H264}`), 'lossless', 300_000)
+  check('optimize video lossless returns the original when hopeless', hopeless.output?.passthrough === true && String(hopeless.output.reason).includes('visually lossless'), hopeless)
+
+  // Below NVENC's minimum frame size: software takes over without disabling the GPU
+  const little = await optimize(await make('little.mp4', `${source('128x96', 1)} ${H264}`), 'balanced')
+  check('optimize video tiny frame completes', little.status === 'completed', little)
+  console.log(`      128x96: ${little.output?.encoder ?? 'original returned'}`)
 
   // Hostile and unsupported input
   const playlist = await put('evil.m3u8', Buffer.from('#EXTM3U\n#EXT-X-TARGETDURATION:10\n#EXTINF:10,\nfile:///etc/passwd\n#EXT-X-ENDLIST\n'))
