@@ -49,8 +49,8 @@ export default async function mediaMetadata(mediaId: string, headers: Record<str
     const keys = await s3GetAllFiles(
       s3Drive,
       {
-        endpoint: import.meta.env.MOTIA_MMEDIA_DRIVE_S3_ENDPOINT!,
-        bucket: import.meta.env.MOTIA_MMEDIA_DRIVE_S3_BUCKET!,
+        endpoint: import.meta.env.III_MMEDIA_DRIVE_S3_ENDPOINT!,
+        bucket: import.meta.env.III_MMEDIA_DRIVE_S3_BUCKET!,
       },
       { prefix: `processed/${orgId}/` }
     )
@@ -68,7 +68,7 @@ export default async function mediaMetadata(mediaId: string, headers: Record<str
     localPath = `./static/metadata/${mediaId}${ext}`
 
     await ensureDir('./static/metadata')
-    const { stream } = await s3GetFileStream(s3Drive, encodeURI(key), import.meta.env.MOTIA_MMEDIA_DRIVE_S3_ENDPOINT, import.meta.env.MOTIA_MMEDIA_DRIVE_S3_BUCKET)
+    const { stream } = await s3GetFileStream(s3Drive, encodeURI(key), import.meta.env.III_MMEDIA_DRIVE_S3_ENDPOINT, import.meta.env.III_MMEDIA_DRIVE_S3_BUCKET)
     await stream.pipeTo(Writable.toWeb(createWriteStream(localPath)))
 
     const { kind, format, stream: mediaStream } = await getMediaMetadata(localPath)
@@ -79,7 +79,7 @@ export default async function mediaMetadata(mediaId: string, headers: Record<str
         slug: mediaId,
         type: kind,
         title: mediaId,
-        thumbnailUrl: `${import.meta.env.MOTIA_MMEDIA_SITE_URL}/media/image/s_${THUMBNAIL_SIZE}/${mediaId}`,
+        thumbnailUrl: `${import.meta.env.III_MMEDIA_SITE_URL}/media/image/s_${THUMBNAIL_SIZE}/${mediaId}`,
         metadata: {
           size: format.size,
           bitDepth: format.bitDepth,

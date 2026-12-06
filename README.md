@@ -85,7 +85,7 @@ flowchart TD
 
     Webhook -->|Queue Task| QProcess
     TransformAPI -->|Queue & Poll| QTransform
-    TransformAPI <-->|State Polling (30s)| StateStore
+    TransformAPI <-->|State Polling (28s)| StateStore
 
     QProcess -->|Extract Metadata & Standardize| Storage
     QProcess -->|Progress Reports| DriveWebhook
@@ -130,10 +130,10 @@ docker run -d \
 
 Video transcoding uses hardware encoders when the host provides them and falls back to software (`libx264`, `libx265`, `libsvtav1`, `libvpx-vp9`) otherwise. Encoders are probed once per process, logged at startup (`encoders: mode=auto nvenc=[...] qsv=[...]`) and reported by `GET /health`. If a hardware run fails, the job is retried once with software encoders and those hardware encoders are skipped until restart.
 
-| Variable                    | Default | Description                                                                                  |
-| --------------------------- | ------- | -------------------------------------------------------------------------------------------- |
-| `MOTIA_MMEDIA_HW_ACCEL`     | `auto`  | `auto`, `off`, `nvenc` or `qsv`. Restricts which hardware encoders are considered.           |
-| `MOTIA_MMEDIA_TEST_FAIL_HW` | unset   | Set to `1` to simulate a hardware failure and exercise the software fallback (testing only). |
+| Variable                  | Default | Description                                                                                  |
+| ------------------------- | ------- | -------------------------------------------------------------------------------------------- |
+| `III_MMEDIA_HW_ACCEL`     | `auto`  | `auto`, `off`, `nvenc` or `qsv`. Restricts which hardware encoders are considered.           |
+| `III_MMEDIA_TEST_FAIL_HW` | unset   | Set to `1` to simulate a hardware failure and exercise the software fallback (testing only). |
 
 NVIDIA GPU (needs the NVIDIA Container Toolkit on the host):
 
@@ -175,7 +175,7 @@ Intel QSV: pass the render device (`--device /dev/dri`, or uncomment `devices` i
 
 The REST API runs on port `3111` by default (configurable in `iii/config/default-http.yaml`).
 
-**Authentication:** every endpoint except `GET /health` requires an `x-api-key` header matching `MOTIA_MMEDIA_API_KEY`. Missing or wrong keys return `401 {"error": "Unauthorized"}`. If `MOTIA_MMEDIA_API_KEY` is not set, all protected endpoints return 401.
+**Authentication:** every endpoint except `GET /health` requires an `x-api-key` header matching `III_MMEDIA_API_KEY`. Missing or wrong keys return `401 {"error": "Unauthorized"}`. If `III_MMEDIA_API_KEY` is not set, all protected endpoints return 401.
 
 | Method | Endpoint                   | Function           | Description                                                          |
 | ------ | -------------------------- | ------------------ | -------------------------------------------------------------------- |
@@ -233,7 +233,7 @@ Finds the processed file in the Drive bucket under the caller's organization (`p
 
 ```bash
 curl -X GET http://localhost:3111/media/photo-00001-0002-0003-000/metadata \
-  -H "x-api-key: $MOTIA_MMEDIA_API_KEY" \
+  -H "x-api-key: $III_MMEDIA_API_KEY" \
   -H "x-org-id: org-1"
 ```
 
@@ -270,7 +270,7 @@ curl -X GET http://localhost:3111/media/photo-00001-0002-0003-000/metadata \
 
 `resolution` is the short side (a 4032x3024 or 3024x4032 photo is `3024p`). `fps` is included for video.
 
-The `metadata` object that `media.process` reports to MDrive (`data.metadata` in the 60% status callback) has the shape `{ kind, format: { width, height, size, duration?, aspectRatio, resolution, ... }, exif?: { camera, lens, shutter, iso, colorProfile, location } }`. `shutter` is a label such as `"1/250"`; `iso` is a number. The flat `camera`, `lens` and `location` fields in `format` are kept for one release. `thumbnailUrl` is built from `MOTIA_MMEDIA_SITE_URL`.
+The `metadata` object that `media.process` reports to MDrive (`data.metadata` in the 60% status callback) has the shape `{ kind, format: { width, height, size, duration?, aspectRatio, resolution, ... }, exif?: { camera, lens, shutter, iso, colorProfile, location } }`. `shutter` is a label such as `"1/250"`; `iso` is a number. The flat `camera`, `lens` and `location` fields in `format` are kept for one release. `thumbnailUrl` is built from `III_MMEDIA_SITE_URL`.
 
 **Error Responses:**
 
@@ -284,13 +284,13 @@ The `metadata` object that `media.process` reports to MDrive (`data.metadata` in
 
 #### `POST /media/transform`
 
-Dispatches a synchronous-wait media transformation task. The handler stores a pending record in the state, enqueues a `media.transform` worker job, and polls for completion up to 30 seconds.
+Dispatches a synchronous-wait media transformation task. The handler stores a pending record in the state, enqueues a `media.transform` worker job, and polls for completion up to 28 seconds.
 
 **Request:**
 
 ```bash
 curl -X POST http://localhost:3111/media/transform \
-  -H "x-api-key: $MOTIA_MMEDIA_API_KEY" \
+  -H "x-api-key: $III_MMEDIA_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
     "taskType": "transform:image",
@@ -339,7 +339,7 @@ For `transform:video`, DASH output is written to `./static/<cacheKey>/` and the 
 
 #### `POST /webhook/media/uploads`
 
-Receives S3 bucket object-creation event notifications for keys shaped `upload/<orgSlug>/<projectKey>/<name>.<ext>`. MDrive owns `<name>` and MMedia never renames it. The handler notifies MDrive (`PUT /webhook/uploads/status` with `x-api-key: $MOTIA_MMEDIA_DRIVE_API_KEY`) that processing started and queues a `media.process` job, which copies the file to `processed/<orgSlug>/<projectKey>/<name>.<ext>`, reports 60% with extracted metadata and 100% when done, then deletes the upload copy.
+Receives S3 bucket object-creation event notifications for keys shaped `upload/<orgSlug>/<projectKey>/<name>.<ext>`. MDrive owns `<name>` and MMedia never renames it. The handler notifies MDrive (`PUT /webhook/uploads/status` with `x-api-key: $III_MMEDIA_DRIVE_API_KEY`) that processing started and queues a `media.process` job, which copies the file to `processed/<orgSlug>/<projectKey>/<name>.<ext>`, reports 60% with extracted metadata and 100% when done, then deletes the upload copy.
 
 Keys outside `upload/` (for example MMedia's own `processed/` writes) return `202` with `ignored: true` and are not queued. Limit the bucket event notification rule to the `upload/` prefix and object-create events.
 
@@ -347,7 +347,7 @@ Keys outside `upload/` (for example MMedia's own `processed/` writes) return `20
 
 ```bash
 curl -X POST http://localhost:3111/webhook/media/uploads \
-  -H "x-api-key: $MOTIA_MMEDIA_API_KEY" \
+  -H "x-api-key: $III_MMEDIA_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
     "Records": [
@@ -396,7 +396,7 @@ export default {
 }
 ```
 
-Set the worker secrets `MMEDIA_URL` (base URL of this service, no trailing slash) and `API_KEY` (same value as `MOTIA_MMEDIA_API_KEY`):
+Set the worker secrets `MMEDIA_URL` (base URL of this service, no trailing slash) and `API_KEY` (same value as `III_MMEDIA_API_KEY`):
 
 ```bash
 wrangler secret put MMEDIA_URL
@@ -462,7 +462,7 @@ Initiates an end-to-end streaming session for a given stream slug and device:
 
 ```bash
 curl -X POST http://localhost:3111/stream/start \
-  -H "x-api-key: $MOTIA_MMEDIA_API_KEY" \
+  -H "x-api-key: $III_MMEDIA_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
     "slug": "event-main",
@@ -502,7 +502,7 @@ Lists all active broadcasting rooms from the LiveKit Room Service and computes c
 
 ```bash
 curl -X GET http://localhost:3111/stream \
-  -H "x-api-key: $MOTIA_MMEDIA_API_KEY"
+  -H "x-api-key: $III_MMEDIA_API_KEY"
 ```
 
 **Response (`200 OK`):**
@@ -529,7 +529,7 @@ Fetches status and CDN playback URLs for a specific room (`<slug>_<deviceId>`).
 
 ```bash
 curl -X GET http://localhost:3111/stream/event-main/cam-01 \
-  -H "x-api-key: $MOTIA_MMEDIA_API_KEY"
+  -H "x-api-key: $III_MMEDIA_API_KEY"
 ```
 
 **Response (`200 OK`):**
@@ -556,7 +556,7 @@ Forcibly closes the LiveKit room, disconnects all participants and egress pipeli
 
 ```bash
 curl -X POST http://localhost:3111/stream/stop \
-  -H "x-api-key: $MOTIA_MMEDIA_API_KEY" \
+  -H "x-api-key: $III_MMEDIA_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
     "slug": "event-main",
@@ -597,39 +597,39 @@ iii runs asynchronous jobs on dedicated in-memory queues, defined in `src/iii/ap
 
 ## Configuration Reference
 
-The service is configured via environment variables (loaded through `.env` in development or Docker environment injection in production). Storage is any S3-compatible service (Cloudflare R2, AWS S3, MinIO, ...); the `*_S3_*` names replaced the earlier `*_R2_*` names (`MOTIA_MMEDIA_DRIVE_R2_ENDPOINT` is now `MOTIA_MMEDIA_DRIVE_S3_ENDPOINT`, and so on for `BUCKET`, `REGION`, `ACCESS_KEY_ID`, `SECRET_ACCESS_KEY` and the `CDN` group). Use `region` `us-east-1` for servers that reject `auto`.
+The service is configured via environment variables (loaded through `.env` in development or Docker environment injection in production). Storage is any S3-compatible service (Cloudflare R2, AWS S3, MinIO, ...). Every name starts with `III_MMEDIA_` (it was `MOTIA_MMEDIA_` before the move to iii: rename the variables in `.env`, `.env.prod` and wherever the deployment sets them). Use `region` `us-east-1` for servers that reject `auto`.
 
-| Variable                                  | Type     | Default         | Description                                                                                                                          |
-| ----------------------------------------- | -------- | --------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
-| `NODE_ENV`                                | `string` | `"development"` | Application environment (`development` \| `production`).                                                                             |
-| `HOSTNAME`                                | `string` | System hostname | Host node identifier reported by `/health`.                                                                                          |
-| `MOTIA_MMEDIA_APP_VERSION`                | `string` | None            | App version injected into `/health` response.                                                                                        |
-| `MOTIA_MMEDIA_APP_BUILD_TIME`             | `string` | None            | Build timestamp injected into `/health` response.                                                                                    |
-| `MOTIA_MMEDIA_API_KEY`                    | `string` | Required        | Shared secret expected in the `x-api-key` request header (all routes except `/health`).                                              |
-| `MOTIA_MMEDIA_DRIVE_API_KEY`              | `string` | Required        | Key MMedia sends as `x-api-key` on status callbacks to MDrive (same value as MDrive's `NITRO_MDRIVE_PRIVATE_SERVER_VALIDATION_KEY`). |
-| `MOTIA_MMEDIA_DRIVE_URL`                  | `string` | Required        | Base URL of the MDrive service (notified at `/webhook/uploads/status`).                                                              |
-| `MOTIA_MMEDIA_SITE_URL`                   | `string` | Required        | Public site URL used to build `thumbnailUrl` in the metadata response.                                                               |
-| `MOTIA_MMEDIA_CDN_HOST`                   | `string` | Required        | Public CDN domain (e.g. `https://cdn.example.com`) for master HLS URLs.                                                              |
-| `MOTIA_MMEDIA_DRIVE_S3_ENDPOINT`          | `string` | Required        | S3 API endpoint for the drive storage bucket.                                                                                        |
-| `MOTIA_MMEDIA_DRIVE_S3_BUCKET`            | `string` | Required        | Bucket name containing uploads (`upload/`) and processed assets (`processed/`).                                                      |
-| `MOTIA_MMEDIA_DRIVE_S3_ACCESS_KEY_ID`     | `string` | Required        | S3 access key ID for drive bucket operations.                                                                                        |
-| `MOTIA_MMEDIA_DRIVE_S3_SECRET_ACCESS_KEY` | `string` | Required        | S3 secret access key for drive bucket operations.                                                                                    |
-| `MOTIA_MMEDIA_DRIVE_S3_REGION`            | `string` | `"auto"`        | S3 region for drive bucket operations.                                                                                               |
-| `MOTIA_MMEDIA_CDN_S3_ENDPOINT`            | `string` | Required        | S3 API endpoint for the public CDN cache bucket.                                                                                     |
-| `MOTIA_MMEDIA_CDN_S3_BUCKET`              | `string` | Required        | Bucket name for CDN cache and live stream outputs.                                                                                   |
-| `MOTIA_MMEDIA_CDN_S3_ACCESS_KEY_ID`       | `string` | Required        | S3 access key ID for CDN bucket operations.                                                                                          |
-| `MOTIA_MMEDIA_CDN_S3_SECRET_ACCESS_KEY`   | `string` | Required        | S3 secret access key for CDN bucket operations.                                                                                      |
-| `MOTIA_MMEDIA_CDN_S3_REGION`              | `string` | `"auto"`        | S3 region for CDN bucket operations.                                                                                                 |
-| `LIVEKIT_URL`                             | `string` | Required        | LiveKit SFU server URL including scheme (e.g. `https://livekit.example.com`). Shared, unprefixed.                                    |
-| `LIVEKIT_API_KEY`                         | `string` | Required        | LiveKit server API key. Shared, unprefixed.                                                                                          |
-| `LIVEKIT_API_SECRET`                      | `string` | Required        | LiveKit server API secret. Shared, unprefixed.                                                                                       |
-| `MOTIA_MMEDIA_HW_ACCEL`                   | `string` | `"auto"`        | Hardware encoder mode: `auto`, `off`, `nvenc` or `qsv`.                                                                              |
-| `MOTIA_MMEDIA_TEST_FAIL_HW`               | `string` | None            | Set to `1` to simulate a hardware failure (testing only).                                                                            |
-| `MOTIA_MMEDIA_OPTIMIZE_ALLOW_HOSTS`       | `string` | None            | Comma-separated hosts `/optimize` may fetch although they are private. Leave unset in production.                                    |
-| `MOTIA_MMEDIA_OPTIMIZE_MIN_SSIM`          | `number` | `0.98`          | SSIM the `lossless` preset must reach.                                                                                               |
-| `MOTIA_MMEDIA_OPTIMIZE_STALL_MINUTES`     | `number` | `10`            | Minutes an `/optimize` encode may make no progress.                                                                                  |
-| `MOTIA_MMEDIA_OPTIMIZE_MAX_HOURS`         | `number` | `6`             | Hours an `/optimize` job may work in total.                                                                                          |
-| `MOTIA_MMEDIA_OPTIMIZE_TTL_HOURS`         | `number` | `24`            | Hours a finished `/optimize` job and its files are kept.                                                                             |
+| Variable                                | Type     | Default         | Description                                                                                                                          |
+| --------------------------------------- | -------- | --------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `NODE_ENV`                              | `string` | `"development"` | Application environment (`development` \| `production`).                                                                             |
+| `HOSTNAME`                              | `string` | System hostname | Host node identifier reported by `/health`.                                                                                          |
+| `III_MMEDIA_APP_VERSION`                | `string` | None            | App version injected into `/health` response.                                                                                        |
+| `III_MMEDIA_APP_BUILD_TIME`             | `string` | None            | Build timestamp injected into `/health` response.                                                                                    |
+| `III_MMEDIA_API_KEY`                    | `string` | Required        | Shared secret expected in the `x-api-key` request header (all routes except `/health`).                                              |
+| `III_MMEDIA_DRIVE_API_KEY`              | `string` | Required        | Key MMedia sends as `x-api-key` on status callbacks to MDrive (same value as MDrive's `NITRO_MDRIVE_PRIVATE_SERVER_VALIDATION_KEY`). |
+| `III_MMEDIA_DRIVE_URL`                  | `string` | Required        | Base URL of the MDrive service (notified at `/webhook/uploads/status`).                                                              |
+| `III_MMEDIA_SITE_URL`                   | `string` | Required        | Public site URL used to build `thumbnailUrl` in the metadata response.                                                               |
+| `III_MMEDIA_CDN_HOST`                   | `string` | Required        | Public CDN domain (e.g. `https://cdn.example.com`) for master HLS URLs.                                                              |
+| `III_MMEDIA_DRIVE_S3_ENDPOINT`          | `string` | Required        | S3 API endpoint for the drive storage bucket.                                                                                        |
+| `III_MMEDIA_DRIVE_S3_BUCKET`            | `string` | Required        | Bucket name containing uploads (`upload/`) and processed assets (`processed/`).                                                      |
+| `III_MMEDIA_DRIVE_S3_ACCESS_KEY_ID`     | `string` | Required        | S3 access key ID for drive bucket operations.                                                                                        |
+| `III_MMEDIA_DRIVE_S3_SECRET_ACCESS_KEY` | `string` | Required        | S3 secret access key for drive bucket operations.                                                                                    |
+| `III_MMEDIA_DRIVE_S3_REGION`            | `string` | `"auto"`        | S3 region for drive bucket operations.                                                                                               |
+| `III_MMEDIA_CDN_S3_ENDPOINT`            | `string` | Required        | S3 API endpoint for the public CDN cache bucket.                                                                                     |
+| `III_MMEDIA_CDN_S3_BUCKET`              | `string` | Required        | Bucket name for CDN cache and live stream outputs.                                                                                   |
+| `III_MMEDIA_CDN_S3_ACCESS_KEY_ID`       | `string` | Required        | S3 access key ID for CDN bucket operations.                                                                                          |
+| `III_MMEDIA_CDN_S3_SECRET_ACCESS_KEY`   | `string` | Required        | S3 secret access key for CDN bucket operations.                                                                                      |
+| `III_MMEDIA_CDN_S3_REGION`              | `string` | `"auto"`        | S3 region for CDN bucket operations.                                                                                                 |
+| `LIVEKIT_URL`                           | `string` | Required        | LiveKit SFU server URL including scheme (e.g. `https://livekit.example.com`). Shared, unprefixed.                                    |
+| `LIVEKIT_API_KEY`                       | `string` | Required        | LiveKit server API key. Shared, unprefixed.                                                                                          |
+| `LIVEKIT_API_SECRET`                    | `string` | Required        | LiveKit server API secret. Shared, unprefixed.                                                                                       |
+| `III_MMEDIA_HW_ACCEL`                   | `string` | `"auto"`        | Hardware encoder mode: `auto`, `off`, `nvenc` or `qsv`.                                                                              |
+| `III_MMEDIA_TEST_FAIL_HW`               | `string` | None            | Set to `1` to simulate a hardware failure (testing only).                                                                            |
+| `III_MMEDIA_OPTIMIZE_ALLOW_HOSTS`       | `string` | None            | Comma-separated hosts `/optimize` may fetch although they are private. Leave unset in production.                                    |
+| `III_MMEDIA_OPTIMIZE_MIN_SSIM`          | `number` | `0.98`          | SSIM the `lossless` preset must reach.                                                                                               |
+| `III_MMEDIA_OPTIMIZE_STALL_MINUTES`     | `number` | `10`            | Minutes an `/optimize` encode may make no progress.                                                                                  |
+| `III_MMEDIA_OPTIMIZE_MAX_HOURS`         | `number` | `6`             | Hours an `/optimize` job may work in total.                                                                                          |
+| `III_MMEDIA_OPTIMIZE_TTL_HOURS`         | `number` | `24`            | Hours a finished `/optimize` job and its files are kept.                                                                             |
 
 ---
 

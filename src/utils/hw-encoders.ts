@@ -11,7 +11,7 @@ const failed = new Set<string>()
 let probe: Promise<Set<string>> | undefined
 
 export function getHwMode(): HwMode {
-  const mode = (import.meta.env.MOTIA_MMEDIA_HW_ACCEL || 'auto').toLowerCase()
+  const mode = (import.meta.env.III_MMEDIA_HW_ACCEL || 'auto').toLowerCase()
   return mode === 'off' || mode === 'nvenc' || mode === 'qsv' ? mode : 'auto'
 }
 

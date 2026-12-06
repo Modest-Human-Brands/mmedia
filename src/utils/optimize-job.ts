@@ -20,7 +20,7 @@ export interface OptimizeProgress {
 }
 
 /** How long a finished job and its files are kept. */
-export const ttlMs = () => (Number(import.meta.env.MOTIA_MMEDIA_OPTIMIZE_TTL_HOURS) > 0 ? Number(import.meta.env.MOTIA_MMEDIA_OPTIMIZE_TTL_HOURS) : 24) * 3_600_000
+export const ttlMs = () => (Number(import.meta.env.III_MMEDIA_OPTIMIZE_TTL_HOURS) > 0 ? Number(import.meta.env.III_MMEDIA_OPTIMIZE_TTL_HOURS) : 24) * 3_600_000
 
 export const optimizeRequestSchema = z.object({ url: z.string().min(1), preset: z.enum(OPTIMIZE_PRESETS) })
 

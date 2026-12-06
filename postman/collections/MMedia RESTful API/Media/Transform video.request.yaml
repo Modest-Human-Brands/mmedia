@@ -1,5 +1,5 @@
 $kind: http-request
-description: 'Queues a DASH transcode (no upscaling; audio is optional) and waits up to 30s. Longer clips return 504 while the job keeps running. Video jobs run one at a time.'
+description: 'Queues a DASH transcode (no upscaling; audio is optional) and waits up to 28s. Longer clips return 504 while the job keeps running. Video jobs run one at a time.'
 url: '{{base_url}}/media/transform'
 method: POST
 headers:

@@ -185,7 +185,7 @@ async function probes() {
   check('probe: concurrency did not disable any hardware encoder', health.encoders.failed.length === 0, health.encoders)
 
   console.log('      probe 2: 10 s 1080p clip')
-  // A more realistic clip against the 30 s API wait
+  // A more realistic clip against the 28 s API wait
   await s3Put(DRIVE_BUCKET, 'long.mp4', await ffmpegBytes(videoArgs('1920x1080', 10)), 'video/mp4')
   const long = await transformVideo('long.mp4', 'video/dash/long')
   check('probe: 10 s 1080p clip finishes within the API wait', long.status === 200, { status: long.status, seconds: long.seconds })
@@ -275,7 +275,7 @@ async function iii() {
 }
 
 async function main() {
-  console.log(`Mode: GPU override=${GPU ? 'yes' : 'no'}, MOTIA_MMEDIA_HW_ACCEL=${HW_ACCEL}, expected encoders=${EXPECTED_ENCODERS}`)
+  console.log(`Mode: GPU override=${GPU ? 'yes' : 'no'}, III_MMEDIA_HW_ACCEL=${HW_ACCEL}, expected encoders=${EXPECTED_ENCODERS}`)
   console.log('Starting stack (builds the mmedia image)...')
   await run([...compose, 'up', '-d', '--build'])
 

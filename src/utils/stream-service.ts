@@ -44,11 +44,11 @@ const livekitUrl = process.env.LIVEKIT_URL || (import.meta.env.LIVEKIT_URL as st
 const apiKey = process.env.LIVEKIT_API_KEY || (import.meta.env.LIVEKIT_API_KEY as string)
 const apiSecret = process.env.LIVEKIT_API_SECRET || (import.meta.env.LIVEKIT_API_SECRET as string)
 
-const s3Bucket = process.env.MOTIA_MMEDIA_CDN_S3_BUCKET
-const s3Region = process.env.MOTIA_MMEDIA_CDN_S3_REGION
-const s3Endpoint = process.env.MOTIA_MMEDIA_CDN_S3_ENDPOINT
-const s3AccessKey = process.env.MOTIA_MMEDIA_CDN_S3_ACCESS_KEY_ID
-const s3Secret = process.env.MOTIA_MMEDIA_CDN_S3_SECRET_ACCESS_KEY
+const s3Bucket = process.env.III_MMEDIA_CDN_S3_BUCKET
+const s3Region = process.env.III_MMEDIA_CDN_S3_REGION
+const s3Endpoint = process.env.III_MMEDIA_CDN_S3_ENDPOINT
+const s3AccessKey = process.env.III_MMEDIA_CDN_S3_ACCESS_KEY_ID
+const s3Secret = process.env.III_MMEDIA_CDN_S3_SECRET_ACCESS_KEY
 
 const roomService = new RoomServiceClient(livekitUrl, apiKey, apiSecret)
 const ingressClient = new IngressClient(livekitUrl, apiKey, apiSecret)
@@ -198,7 +198,7 @@ export default function createStreamService(stopped: (data: { slug: string; devi
       })
 
       // ── 4. Upload master.m3u8 to S3 via aws4fetch ─────────────────────────────
-      const cdnBase = process.env.MOTIA_MMEDIA_CDN_HOST
+      const cdnBase = process.env.III_MMEDIA_CDN_HOST
       const masterPlaylist = [
         '#EXTM3U',
         '#EXT-X-VERSION:3',

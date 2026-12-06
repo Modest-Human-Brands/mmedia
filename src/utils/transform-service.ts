@@ -21,7 +21,8 @@ const fs = createStorage({
 
 /** Retries after the first attempt, set on the queue that delivers the jobs */
 export const TRANSFORM_MAX_RETRIES = 3
-const TIMEOUT_MS = 30_000
+// iii ends any route handler after 30 s with its own 500 error; answering earlier lets the 504 below reach the client
+const TIMEOUT_MS = 28_000
 const POLL_INTERVAL_MS = 300
 
 export const transformRequestSchema = z.object({
@@ -83,7 +84,7 @@ export default function createTransformService(state: KeyValueStore, enqueue: (m
       if (!(await fs.hasItem(storageSourceKey))) {
         log.info(`[MediaTransformer] Downloading source from storage: ${mediaOriginId}`)
 
-        const { stream } = await s3GetFileStream(s3Drive, encodeURI(mediaOriginId), import.meta.env.MOTIA_MMEDIA_DRIVE_S3_ENDPOINT, import.meta.env.MOTIA_MMEDIA_DRIVE_S3_BUCKET)
+        const { stream } = await s3GetFileStream(s3Drive, encodeURI(mediaOriginId), import.meta.env.III_MMEDIA_DRIVE_S3_ENDPOINT, import.meta.env.III_MMEDIA_DRIVE_S3_BUCKET)
 
         // Stream storage content directly to local disk
         await stream.pipeTo(Writable.toWeb(createWriteStream(sourcePath)))

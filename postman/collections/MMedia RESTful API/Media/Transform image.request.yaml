@@ -1,5 +1,5 @@
 $kind: http-request
-description: Queues an image transform and waits (up to 30s) for the result.
+description: Queues an image transform and waits (up to 28s) for the result.
 url: '{{base_url}}/media/transform'
 method: POST
 headers:

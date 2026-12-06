@@ -10,10 +10,10 @@ import { AwsClient } from 'aws4fetch'
 
 const s3DriveClientSingleton = () => {
   return new AwsClient({
-    accessKeyId: process.env.MOTIA_MMEDIA_DRIVE_S3_ACCESS_KEY_ID!,
-    secretAccessKey: process.env.MOTIA_MMEDIA_DRIVE_S3_SECRET_ACCESS_KEY!,
+    accessKeyId: process.env.III_MMEDIA_DRIVE_S3_ACCESS_KEY_ID!,
+    secretAccessKey: process.env.III_MMEDIA_DRIVE_S3_SECRET_ACCESS_KEY!,
     service: 's3',
-    region: process.env.MOTIA_MMEDIA_DRIVE_S3_REGION || 'auto',
+    region: process.env.III_MMEDIA_DRIVE_S3_REGION || 'auto',
   })
 }
 

@@ -20,11 +20,11 @@ const fs = createStorage({
 
 const s3DriveStorage = createStorage({
   driver: s3Driver({
-    accessKeyId: process.env.MOTIA_MMEDIA_DRIVE_S3_ACCESS_KEY_ID!,
-    secretAccessKey: process.env.MOTIA_MMEDIA_DRIVE_S3_SECRET_ACCESS_KEY!,
-    endpoint: process.env.MOTIA_MMEDIA_DRIVE_S3_ENDPOINT!,
-    bucket: process.env.MOTIA_MMEDIA_DRIVE_S3_BUCKET!,
-    region: process.env.MOTIA_MMEDIA_DRIVE_S3_REGION || 'auto',
+    accessKeyId: process.env.III_MMEDIA_DRIVE_S3_ACCESS_KEY_ID!,
+    secretAccessKey: process.env.III_MMEDIA_DRIVE_S3_SECRET_ACCESS_KEY!,
+    endpoint: process.env.III_MMEDIA_DRIVE_S3_ENDPOINT!,
+    bucket: process.env.III_MMEDIA_DRIVE_S3_BUCKET!,
+    region: process.env.III_MMEDIA_DRIVE_S3_REGION || 'auto',
   }),
 })
 
@@ -86,8 +86,8 @@ export default function createUploadService(enqueue: (job: UploadJob) => Promise
       await s3GetAllFiles(
         s3Drive,
         {
-          endpoint: import.meta.env.MOTIA_MMEDIA_DRIVE_S3_ENDPOINT!,
-          bucket: import.meta.env.MOTIA_MMEDIA_DRIVE_S3_BUCKET!,
+          endpoint: import.meta.env.III_MMEDIA_DRIVE_S3_ENDPOINT!,
+          bucket: import.meta.env.III_MMEDIA_DRIVE_S3_BUCKET!,
         },
         { prefix: destinationKey }
       )
@@ -101,7 +101,7 @@ export default function createUploadService(enqueue: (job: UploadJob) => Promise
     try {
       await ensureDir('./static/source')
 
-      const { stream } = await s3GetFileStream(s3Drive, encodeURI(readKey), import.meta.env.MOTIA_MMEDIA_DRIVE_S3_ENDPOINT, import.meta.env.MOTIA_MMEDIA_DRIVE_S3_BUCKET)
+      const { stream } = await s3GetFileStream(s3Drive, encodeURI(readKey), import.meta.env.III_MMEDIA_DRIVE_S3_ENDPOINT, import.meta.env.III_MMEDIA_DRIVE_S3_BUCKET)
 
       await stream.pipeTo(Writable.toWeb(createWriteStream(sourcePath)))
 
@@ -116,8 +116,8 @@ export default function createUploadService(enqueue: (job: UploadJob) => Promise
         const fileStream = Readable.toWeb(Readable.from(fileBuffer))
 
         await s3PutFileStream(s3Drive, destinationKey, fileStream, fileBuffer ? fileBuffer.byteLength : 0, {
-          endpoint: import.meta.env.MOTIA_MMEDIA_DRIVE_S3_ENDPOINT,
-          bucket: import.meta.env.MOTIA_MMEDIA_DRIVE_S3_BUCKET,
+          endpoint: import.meta.env.III_MMEDIA_DRIVE_S3_ENDPOINT,
+          bucket: import.meta.env.III_MMEDIA_DRIVE_S3_BUCKET,
         })
       }
 

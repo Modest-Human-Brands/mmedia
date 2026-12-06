@@ -7,8 +7,8 @@ interface S3PutOptions {
 }
 
 const defaultOptions: S3PutOptions = {
-  endpoint: process.env.MOTIA_MMEDIA_CDN_S3_ENDPOINT!,
-  bucket: process.env.MOTIA_MMEDIA_CDN_S3_BUCKET!,
+  endpoint: process.env.III_MMEDIA_CDN_S3_ENDPOINT!,
+  bucket: process.env.III_MMEDIA_CDN_S3_BUCKET!,
 }
 
 export default async function (client: AwsClient, objectKey: string, webStream: ReadableStream, byteLength: number, { endpoint, bucket }: S3PutOptions = defaultOptions) {

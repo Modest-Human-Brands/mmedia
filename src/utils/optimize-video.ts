@@ -170,7 +170,7 @@ export default async function optimizeVideo(sourcePath: string, directory: strin
     path,
   ]
 
-  // NVENC when the node has it (see MOTIA_MMEDIA_HW_ACCEL), with software as the fallback
+  // NVENC when the node has it (see III_MMEDIA_HW_ACCEL), with software as the fallback
   const encoders: Encoder[] = (await getFunctionalEncoders()).has('av1_nvenc') ? ['av1_nvenc', 'libsvtav1'] : ['libsvtav1']
   const minimum = minimumSsim(preset)
 

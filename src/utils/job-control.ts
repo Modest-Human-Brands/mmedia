@@ -9,8 +9,8 @@ const positive = (value: string | undefined, fallback: number) => (Number(value)
 // setTimeout cannot wait longer than this
 const MAX_DELAY_MS = 2 ** 31 - 1
 
-export const stallMinutes = () => positive(import.meta.env.MOTIA_MMEDIA_OPTIMIZE_STALL_MINUTES, 10)
-export const maxHours = () => positive(import.meta.env.MOTIA_MMEDIA_OPTIMIZE_MAX_HOURS, 6)
+export const stallMinutes = () => positive(import.meta.env.III_MMEDIA_OPTIMIZE_STALL_MINUTES, 10)
+export const maxHours = () => positive(import.meta.env.III_MMEDIA_OPTIMIZE_MAX_HOURS, 6)
 export const stallMs = () => Math.min(stallMinutes() * 60_000, MAX_DELAY_MS)
 
 export type JobControl = ReturnType<typeof createJobControl>

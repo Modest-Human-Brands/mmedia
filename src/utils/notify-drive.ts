@@ -10,11 +10,11 @@ interface DriveStatus {
 }
 
 export default async function (payload: DriveStatus) {
-  const apiKey = import.meta.env.MOTIA_MMEDIA_DRIVE_API_KEY
-  if (!apiKey) throw new Error('MOTIA_MMEDIA_DRIVE_API_KEY is not configured')
+  const apiKey = import.meta.env.III_MMEDIA_DRIVE_API_KEY
+  if (!apiKey) throw new Error('III_MMEDIA_DRIVE_API_KEY is not configured')
 
   await $fetch('/webhook/uploads/status', {
-    baseURL: import.meta.env.MOTIA_MMEDIA_DRIVE_URL,
+    baseURL: import.meta.env.III_MMEDIA_DRIVE_URL,
     method: 'PUT',
     headers: { 'x-api-key': apiKey },
     body: { ...payload, mediaId: null },

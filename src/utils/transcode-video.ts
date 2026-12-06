@@ -184,7 +184,7 @@ async function encode(absoluteFilePath: string, outputName: string, outputDir: s
 
     try {
       // Test hook: simulate a hardware encoder failure to exercise the software fallback
-      if (import.meta.env.MOTIA_MMEDIA_TEST_FAIL_HW === '1' && usedHardware.length > 0) {
+      if (import.meta.env.III_MMEDIA_TEST_FAIL_HW === '1' && usedHardware.length > 0) {
         throw new Error('Simulated hardware encoder failure')
       }
 

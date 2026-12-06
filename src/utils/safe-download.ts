@@ -46,7 +46,7 @@ function isPublicAddress(address: string) {
 /** Hosts (`name` or `name:port`) that skip the private-address check, for local testing or a trusted internal store. */
 function isAllowedHost(url: URL) {
   const allowed = new Set(
-    (import.meta.env.MOTIA_MMEDIA_OPTIMIZE_ALLOW_HOSTS ?? '')
+    (import.meta.env.III_MMEDIA_OPTIMIZE_ALLOW_HOSTS ?? '')
       .split(',')
       .map((host) => host.trim().toLowerCase())
       .filter(Boolean)
