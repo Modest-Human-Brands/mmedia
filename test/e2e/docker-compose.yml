@@ -27,6 +27,8 @@ services:
     build:
       context: ../..
     image: mmedia:e2e
+    # The engine and its workers need longer than the default 10 s to stop cleanly
+    stop_grace_period: 30s
     depends_on: [s3, drive]
     ports:
       - '18111:3111'

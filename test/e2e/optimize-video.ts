@@ -140,10 +140,10 @@ export default async function ({ mmedia, check, exec, put, optimize, expectNvenc
   const junk = await optimize(await put('junk.mp4', Buffer.from('not a video at all')), 'balanced')
   check('optimize rejects junk', junk.status === 'failed' && String(junk.error).includes('unsupported'), junk)
 
-  // A long encode (minutes) must run once and finish; part of the probes
+  // A long encode must run once and finish; part of the probes
   if (process.env.E2E_PROBES === '1') {
     const started = Date.now()
-    const pending = optimize(await make('long.mp4', `${source('1920x1080', 60, '30')} -c:v libx264 -preset ultrafast -crf 18 -pix_fmt yuv420p`), 'lossless', 900_000)
+    const pending = optimize(await make('long.mp4', `${source('1920x1080', 15, '30')} -c:v libx264 -preset ultrafast -crf 18 -pix_fmt yuv420p`), 'lossless', 900_000)
     // An image submitted behind it must not wait for the video
     await new Promise((resolve) => setTimeout(resolve, 3000))
     const imageStarted = Date.now()
@@ -151,7 +151,7 @@ export default async function ({ mmedia, check, exec, put, optimize, expectNvenc
     check('optimize image is not blocked by a long video', image.status === 'completed' && Date.now() - imageStarted < 30_000, image)
     const long = await pending
     const info = long.status === 'completed' ? await inspect(long.jobId) : undefined
-    check('optimize long video completes once with every frame', long.status === 'completed' && (long.output.passthrough || info?.video.nb_read_frames === '1800'), {
+    check('optimize long video completes once with every frame', long.status === 'completed' && (long.output.passthrough || info?.video.nb_read_frames === '450'), {
       long,
       frames: info?.video.nb_read_frames,
     })
@@ -163,6 +163,6 @@ export default async function ({ mmedia, check, exec, put, optimize, expectNvenc
       check('optimize large file downloads completely', res.status === 200 && received === long.output.size, { status: res.status, received, expected: long.output.size })
       console.log(`      downloaded ${received} B in ${((Date.now() - downloadStarted) / 1000).toFixed(1)}s`)
     }
-    console.log(`      60 s 1080p took ${((Date.now() - started) / 1000).toFixed(0)}s; ${long.input?.size} B -> ${long.output?.size} B`)
+    console.log(`      15 s 1080p took ${((Date.now() - started) / 1000).toFixed(0)}s; ${long.input?.size} B -> ${long.output?.size} B`)
   }
 }

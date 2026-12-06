@@ -5,7 +5,6 @@
 //   E2E_PROBES=1         also runs the load and bad-input probes
 //   E2E_OPS=1            also runs the /optimize restart, time limit and expiry checks (restarts mmedia; ~10 min)
 //   E2E_KEEP=1           leaves the stack running
-//   E2E_RUNTIME=iii      tests the iii image (Dockerfile.iii): only the routes ported so far
 import { AwsClient } from 'aws4fetch'
 import { join } from 'node:path'
 import sharp from 'sharp'
@@ -16,15 +15,7 @@ import operationChecks from './optimize-operations'
 const dir = import.meta.dir
 const GPU = process.env.E2E_GPU === '1'
 const HW_ACCEL = process.env.E2E_HW_ACCEL || 'off'
-const III = process.env.E2E_RUNTIME === 'iii'
-const compose = [
-  'docker',
-  'compose',
-  '-f',
-  join(dir, 'docker-compose.yml'),
-  ...(III ? ['-f', join(dir, 'docker-compose.iii.yml')] : []),
-  ...(GPU ? ['-f', join(dir, '../../docker-compose.gpu.yml')] : []),
-]
+const compose = ['docker', 'compose', '-f', join(dir, 'docker-compose.yml'), ...(GPU ? ['-f', join(dir, '../../docker-compose.gpu.yml')] : [])]
 const EXPECT_NVENC = GPU && HW_ACCEL !== 'off'
 const EXPECTED_ENCODERS = EXPECT_NVENC ? 'av1:av1_nvenc,hevc:hevc_nvenc,vp9:libvpx-vp9,avc:h264_nvenc' : 'av1:libsvtav1,hevc:libx265,vp9:libvpx-vp9,avc:libx264'
 
@@ -45,6 +36,7 @@ const MEDIA = [PHOTO, VIDEO, AUDIO, AUDIO_MP3]
 
 const s3 = new AwsClient({ accessKeyId: 'e2e-access-key', secretAccessKey: 'e2e-secret-key', service: 's3', region: 'us-east-1' })
 
+const startedAt = Date.now()
 let failures = 0
 function check(name: string, ok: boolean, detail?: unknown) {
   console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${ok || detail === undefined ? '' : `  -> ${JSON.stringify(detail)}`}`)
@@ -248,10 +240,25 @@ async function optimize() {
   check('optimize jobs did not disable a hardware encoder', after.encoders.failed.length === 0, after.encoders)
 }
 
-/** What the iii image serves so far: /health and /optimize. */
-async function iiiRun() {
-  await health()
-  await optimize()
+const json = { 'Content-Type': 'application/json' }
+
+/** LiveKit is not part of the stack, so the stream routes can only show how they answer when it is unreachable. */
+async function streamChecks() {
+  console.log('\n---- stream (LiveKit unreachable) ----')
+  check('stream list without api key -> 401', (await mmedia('/stream', {}, null)).status === 401)
+  const unavailable = async (label: string, path: string, init?: RequestInit, expected = 'Stream service unavailable') => {
+    const res = await mmedia(path, init)
+    const body = (await res.json()) as any
+    check(`${label} -> 502`, res.status === 502 && body.error === expected, { status: res.status, body })
+  }
+  await unavailable('stream list', '/stream')
+  await unavailable('stream status', '/stream/slug/device')
+  await unavailable('stream start', '/stream/start', { method: 'POST', headers: json, body: JSON.stringify({ slug: 'slug', deviceId: 'device' }) }, 'Could not initialize stream session')
+  await unavailable('stream stop', '/stream/stop', { method: 'POST', headers: json, body: JSON.stringify({ slug: 'slug', deviceId: 'device' }) })
+  check('stream start without a device -> 400', (await mmedia('/stream/start', { method: 'POST', headers: json, body: JSON.stringify({ slug: 'slug' }) })).status === 400)
+}
+
+async function iii() {
   await iiiChecks({
     mmedia,
     check,
@@ -265,7 +272,6 @@ async function iiiRun() {
       await untilHealthy()
     },
   })
-  if (process.env.E2E_OPS === '1') await operations()
 }
 
 async function main() {
@@ -274,7 +280,6 @@ async function main() {
   await run([...compose, 'up', '-d', '--build'])
 
   await untilHealthy()
-  if (III) return iiiRun()
   // RustFS starts with no buckets; creating one that already exists (data persists in ./static/rustfs) is fine
   for (const bucket of [DRIVE_BUCKET, CDN_BUCKET]) {
     await waitFor(`bucket ${bucket}`, async () => ([200, 409].includes((await s3.fetch(`${S3}/${bucket}`, { method: 'PUT' })).status) ? true : undefined), 60_000)
@@ -413,8 +418,10 @@ async function main() {
 
   await health()
   await optimize()
+  await streamChecks()
 
   if (process.env.E2E_PROBES === '1') await probes()
+  await iii()
   if (process.env.E2E_OPS === '1') await operations()
 
   // ---- Cleanup of test objects ----
@@ -440,5 +447,7 @@ try {
 if (process.env.E2E_LOG_FILE) await Bun.write(process.env.E2E_LOG_FILE, await mmediaLogs())
 if (!process.env.E2E_KEEP) await run([...compose, 'down', '-v'], { allowFail: true })
 
+console.log(`
+Took ${((Date.now() - startedAt) / 60_000).toFixed(1)} min`)
 console.log(failures || fatal ? `\n${failures} check(s) failed${fatal ? ' (+ fatal error)' : ''}` : '\nAll checks passed')
 process.exitCode = failures || fatal ? 1 : 0

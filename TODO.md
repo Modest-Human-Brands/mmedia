@@ -1,6 +1,6 @@
 # TODO
 
-- [x] Motia event-driven media processing microservice setup
+- [x] Event-driven media processing microservice setup (iii engine)
 - [x] Service health diagnostics endpoint (`GET /health`)
 - [x] Media technical metadata extraction via exifr and ffprobe (`GET /media/:mediaId/metadata`)
 - [x] Synchronous on-demand image/video transformation (`POST /media/transform`)

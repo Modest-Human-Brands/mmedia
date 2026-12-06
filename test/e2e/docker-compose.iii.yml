@@ -1,9 +1,0 @@
-# Override that runs the e2e stack on the iii image instead of the Motia one (E2E_RUNTIME=iii).
-services:
-  mmedia:
-    build:
-      context: ../..
-      dockerfile: Dockerfile.iii
-    image: mmedia:e2e-iii
-    # The engine and its workers need longer than the default 10 s to stop cleanly
-    stop_grace_period: 30s

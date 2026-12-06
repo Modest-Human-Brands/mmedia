@@ -1,18 +1,4 @@
-# Every stage uses the same libc (glibc) so native modules such as sharp
-# resolve to the same binaries wherever they were installed.
-FROM oven/bun:1-debian AS builder
-
-WORKDIR /app
-
-COPY package.json bun.lock ./
-
-RUN bun install --frozen-lockfile
-
-COPY . .
-
-RUN bun run build
-
-# Runtime packages only: no compiler, linter or test tooling in the final image
+# The service: the iii engine, its workers and the app in one image.
 FROM oven/bun:1-debian AS deps
 
 WORKDIR /app
@@ -25,7 +11,9 @@ FROM debian:bookworm-slim AS iii-installer
 
 RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certificates jq && rm -rf /var/lib/apt/lists/*
 
-RUN curl -fsSL https://install.iii.dev/iii/main/install.sh | VERSION=0.10.0 bash
+# The installer verifies the checksum of the binary it downloads
+RUN curl -fsSL https://iii.dev/registry/install/iii/0.27.1.sh -o /tmp/install-iii.sh \
+  && III_NON_INTERACTIVE=1 sh /tmp/install-iii.sh --non-interactive
 
 FROM oven/bun:1-slim AS runner
 
@@ -44,10 +32,20 @@ WORKDIR /app
 
 COPY --from=iii-installer /root/.local/bin/iii /usr/local/bin/iii
 
-COPY --from=builder /app/package.json .
+# No usage telemetry, and no payloads in traces
+ENV III_NON_INTERACTIVE=1
+ENV III_TELEMETRY_ENABLED=false
+ENV III_DISABLE_TRACE_PAYLOADS=1
+
+COPY worker-compose.yaml worker-compose.lock ./
+# Fetch the engine workers now, so starting the container needs no network
+RUN iii compose build --frozen --file worker-compose.yaml
+
 COPY --from=deps /app/node_modules ./node_modules
-COPY --from=builder /app/dist ./dist
-COPY iii-config-production.yaml .
+COPY package.json tsconfig.json ./
+COPY iii ./iii
+COPY iii/config ./config
+COPY src ./src
 
 ENV NODE_ENV=production
 ENV MOTIA_MMEDIA_APP_VERSION=$VERSION
@@ -56,10 +54,8 @@ ENV NVIDIA_VISIBLE_DEVICES=all
 ENV NVIDIA_DRIVER_CAPABILITIES=compute,video,utility
 
 EXPOSE 3111
-EXPOSE 3112
-EXPOSE 49134
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
   CMD bun -e "fetch('http://127.0.0.1:3111/health').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
 
-CMD ["iii", "--config", "iii-config-production.yaml"]
+CMD ["sh", "iii/start.sh"]

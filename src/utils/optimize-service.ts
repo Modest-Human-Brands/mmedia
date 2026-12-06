@@ -1,4 +1,4 @@
-// The /optimize behaviour, independent of the runtime that serves it (Motia or iii).
+// The /optimize behaviour: job intake, the worker, and the cleanup sweep.
 import { randomUUID } from 'node:crypto'
 import { readdir, rm, stat } from 'node:fs/promises'
 import sharp from 'sharp'

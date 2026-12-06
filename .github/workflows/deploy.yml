@@ -1,4 +1,4 @@
-name: Motia CD
+name: mmedia CD
 run-name: ${{ github.ref_name }}
 
 permissions:

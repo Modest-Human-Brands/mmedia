@@ -394,3 +394,4 @@ test*
 static
 # iii runtime files
 .iii/
+/config/

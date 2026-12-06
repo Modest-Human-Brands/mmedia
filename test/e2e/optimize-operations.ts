@@ -60,8 +60,8 @@ export default async function ({ mmedia, check, waitFor, exec, driveStub, restar
   const waiting = await until('second video waiting', behind, (job) => job.progress?.stage === 'waiting', 60_000)
   check('a video behind another reports waiting', !!waiting, waiting ?? (await state(behind)))
   const queued = [await create(urls.long), await create(urls.long)]
-  // Long enough for the sweep to run at least once while the jobs are alive
-  await new Promise((resolve) => setTimeout(resolve, 70_000))
+  // The sweep runs at the start of every minute: wait until it has run once while the jobs are alive
+  await new Promise((resolve) => setTimeout(resolve, 63_000 - (Date.now() % 60_000)))
   const alive = await Promise.all([first, behind, ...queued].map((id) => state(id)))
   check(
     'the sweep leaves live jobs alone',
@@ -85,8 +85,8 @@ export default async function ({ mmedia, check, waitFor, exec, driveStub, restar
   const after = await until('job after restart', await create(urls.image), finished, 60_000)
   check('new jobs work after a restart', after?.status === 'completed', after)
 
-  // ---- Time limits and expiry: 15 s stall limit, 90 s total limit, 3 min lifetime ----
-  await recreate({ E2E_OPTIMIZE_STALL_MINUTES: '0.25', E2E_OPTIMIZE_MAX_HOURS: '0.025', E2E_OPTIMIZE_TTL_HOURS: '0.05' })
+  // ---- Time limits and expiry: 15 s stall limit, 43 s total limit, 90 s lifetime ----
+  await recreate({ E2E_OPTIMIZE_STALL_MINUTES: '0.25', E2E_OPTIMIZE_MAX_HOURS: '0.012', E2E_OPTIMIZE_TTL_HOURS: '0.025' })
   urls = await fixtures()
 
   const stuck = await create(urls.long)
@@ -102,7 +102,7 @@ export default async function ({ mmedia, check, waitFor, exec, driveStub, restar
   const slow = await create(urls.long)
   await until('slow job to start', slow, encodingPast(0), 60_000)
   const patient = await create(urls.short)
-  const capped = await until('total limit', slow, finished, 150_000)
+  const capped = await until('total limit', slow, finished, 100_000)
   check('a job over the total limit fails', capped?.status === 'failed' && String(capped.error).includes('hour limit'), capped)
   console.log(`      total limit hit after ${((Date.now() - startedAt) / 1000).toFixed(0)}s`)
   const waited = await until('waiting job', patient, finished, 60_000)
@@ -113,7 +113,7 @@ export default async function ({ mmedia, check, waitFor, exec, driveStub, restar
   const completed = await until('image job', image, finished, 60_000)
   check(
     'a finished job states when it expires',
-    completed?.status === 'completed' && Math.abs(Date.parse(completed.expiresAt) - Date.parse(completed.finishedAt) - 180_000) < 1000 && (await filesOf(image)) !== '',
+    completed?.status === 'completed' && Math.abs(Date.parse(completed.expiresAt) - Date.parse(completed.finishedAt) - 90_000) < 1000 && (await filesOf(image)) !== '',
     completed
   )
   const gone = await waitFor('expiry', async () => ((await mmedia(`/optimize/${image}`)).status === 404 ? true : undefined), 300_000)

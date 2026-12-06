@@ -1,19 +1,18 @@
-import { http, logger, type Handlers, type StepConfig } from 'motia'
-import { z } from 'zod'
+// GET /media/:mediaId/metadata, independent of the runtime that serves it.
 import { createWriteStream } from 'node:fs'
 import { rm } from 'node:fs/promises'
 import { Writable } from 'node:stream'
-
-import ensureDir from 'src/utils/ensure-dir'
-import getMediaMetadata from 'src/utils/get-media-metadata'
-import s3Drive from 'src/utils/s3-drive'
-import s3GetAllFiles from 'src/utils/s3-get-all-files'
-import s3GetFileStream from 'src/utils/s3-get-file-stream'
-import requireApiKey from 'src/utils/require-api-key'
+import { z } from 'zod'
+import ensureDir from './ensure-dir'
+import getMediaMetadata from './get-media-metadata'
+import { log } from './log'
+import s3Drive from './s3-drive'
+import s3GetAllFiles from './s3-get-all-files'
+import s3GetFileStream from './s3-get-file-stream'
 
 const THUMBNAIL_SIZE = '400x400'
 
-const mediaSchema = z.object({
+export const mediaSchema = z.object({
   slug: z.string(),
   type: z.enum(['photo', 'video', 'audio']),
   title: z.string(),
@@ -35,35 +34,14 @@ const mediaSchema = z.object({
   }),
 })
 
-export const config = {
-  name: 'MediaGet',
-  description: 'Get a single processed media item by id (filename without extension) with full EXIF/Metadata. Requires the x-org-id header',
-  flows: ['media-get-flow'],
-  triggers: [
-    http('GET', '/media/:mediaId/metadata', {
-      middleware: [requireApiKey],
-      responseSchema: {
-        200: mediaSchema,
-        400: z.object({ error: z.string() }),
-        401: z.object({ error: z.string() }),
-        404: z.object({ error: z.string() }),
-        500: z.object({ error: z.string() }),
-      },
-    }),
-  ],
-  enqueues: [],
-} as const satisfies StepConfig
-
-export const handler: Handlers<typeof config> = async ({ request }) => {
-  const { mediaId } = request.pathParams
-
-  const header = Object.entries(request.headers).find(([name]) => name.toLowerCase() === 'x-org-id')?.[1]
+export default async function mediaMetadata(mediaId: string, headers: Record<string, string | string[] | undefined>) {
+  const header = Object.entries(headers).find(([name]) => name.toLowerCase() === 'x-org-id')?.[1]
   const orgId = Array.isArray(header) ? header[0] : header
   if (!orgId || !/^[\w-]+$/.test(orgId)) {
-    return { status: 400, body: { error: 'x-org-id header required' } }
+    return { status: 400 as const, body: { error: 'x-org-id header required' } }
   }
 
-  logger.info('Fetching media', { mediaId, orgId })
+  log.info('Fetching media', { mediaId, orgId })
 
   let localPath: string | undefined
 
@@ -84,7 +62,7 @@ export const handler: Handlers<typeof config> = async ({ request }) => {
       return (dotIndex > 0 ? filename.slice(0, dotIndex) : filename) === mediaId
     })
 
-    if (!key) return { status: 404, body: { error: `Media not found: ${mediaId}` } }
+    if (!key) return { status: 404 as const, body: { error: `Media not found: ${mediaId}` } }
 
     const ext = key.slice(key.lastIndexOf('.'))
     localPath = `./static/metadata/${mediaId}${ext}`
@@ -96,7 +74,7 @@ export const handler: Handlers<typeof config> = async ({ request }) => {
     const { kind, format, stream: mediaStream } = await getMediaMetadata(localPath)
 
     return {
-      status: 200,
+      status: 200 as const,
       body: {
         slug: mediaId,
         type: kind,
@@ -115,11 +93,8 @@ export const handler: Handlers<typeof config> = async ({ request }) => {
       },
     }
   } catch (error) {
-    logger.error('Failed to extract media metadata', { error })
-    return {
-      status: 500,
-      body: { error: 'Internal Server Error while extracting metadata' },
-    }
+    log.error('Failed to extract media metadata', { error: error instanceof Error ? error.message : String(error) })
+    return { status: 500 as const, body: { error: 'Internal Server Error while extracting metadata' } }
   } finally {
     if (localPath) await rm(localPath, { force: true }).catch(() => {})
   }

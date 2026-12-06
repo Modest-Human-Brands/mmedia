@@ -8,6 +8,8 @@ services:
     ports:
       - '3111:3111'
     restart: unless-stopped
+    # The engine and its workers need longer than the default 10 s to stop cleanly
+    stop_grace_period: 30s
     # Intel QSV: uncomment to pass the render device
     # devices:
     #   - /dev/dri:/dev/dri

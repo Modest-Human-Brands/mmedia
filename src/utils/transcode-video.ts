@@ -1,5 +1,5 @@
 import { execa } from 'execa'
-import { logger } from 'motia'
+import { log as logger } from './log'
 import path from 'node:path'
 
 import encodeLock from './encode-lock'

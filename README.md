@@ -1,7 +1,7 @@
 <h1 align="center">mmedia</h1>
 
 <p align="center">
-  <strong>Event-driven media processing microservice & live streaming engine built on Motia, Bun, FFmpeg, and LiveKit.</strong>
+  <strong>Event-driven media processing microservice & live streaming engine built on the iii engine, Bun, FFmpeg, and LiveKit.</strong>
 </p>
 
 <p align="center">
@@ -12,7 +12,7 @@
     <img src="https://img.shields.io/github/v/release/Modest-Human-Brands/mmedia?color=blue&label=version" alt="Latest Version" />
   </a>
   <a href="https://github.com/Modest-Human-Brands/mmedia/actions/workflows/integrate.yml">
-    <img src="https://github.com/Modest-Human-Brands/mmedia/actions/workflows/integrate.yml/badge.svg" alt="Motia CI" />
+    <img src="https://github.com/Modest-Human-Brands/mmedia/actions/workflows/integrate.yml/badge.svg" alt="CI" />
   </a>
   <a href="https://github.com/Modest-Human-Brands/mmedia/pkgs/container/mmedia">
     <img src="https://img.shields.io/badge/docker-ghcr.io-blue?logo=docker" alt="Docker Container" />
@@ -31,7 +31,7 @@
 
 **mmedia** is a containerized, event-driven media processing and streaming microservice. It provides automated cloud storage ingestion (any S3-compatible storage), on-demand image optimization and video thumbnailing via IPX and Sharp, hardware-accelerated multi-codec DASH transcoding via FFmpeg, and scalable WebRTC-to-HLS live broadcasting powered by LiveKit SFU.
 
-Built on the **Motia** step-orchestration framework and the **III** distributed engine, mmedia pairs persistent state storage and background worker queues with built-in OpenTelemetry instrumentation and health diagnostics.
+Built on the **iii** engine (HTTP, queue, state and cron workers; its config seeds live in `iii/config`), mmedia pairs persistent state storage and background worker queues with built-in health diagnostics. Queues are kept in memory and trace storage is off, so source URLs, which may carry signed tokens, never reach the disk.
 
 ### Features
 
@@ -50,7 +50,7 @@ Built on the **Motia** step-orchestration framework and the **III** distributed 
 flowchart TD
     Client(["Client / CDN / Broadcaster"])
 
-    subgraph MMedia ["mmedia Microservice (Motia & III Engine :3111)"]
+    subgraph MMedia ["mmedia Microservice (iii Engine :3111)"]
         direction TB
         Health["GET /health"]
         Metadata["GET /media/:mediaId/metadata"]
@@ -106,7 +106,7 @@ flowchart TD
 
 - [Bun](https://bun.sh) (`^1.2.9` or higher, repo pinned to `1.4.2`) or [Node.js](https://nodejs.org) (`^22.11.0 || ^24.14.0`)
 - [FFmpeg](https://ffmpeg.org) and `ffprobe` installed and present in your system `PATH`
-- [III Engine](https://install.iii.dev) CLI binary installed
+- [iii](https://iii.dev) CLI installed (`bun run dev` only; the Docker image has it)
 - S3-compatible storage credentials (R2, AWS S3, MinIO...) (and LiveKit server credentials for streaming)
 
 ### Running with Docker
@@ -167,17 +167,17 @@ Intel QSV: pass the render device (`--device /dev/dri`, or uncomment `devices` i
    bun run dev
    ```
 
-   This launches the `iii` engine runtime with `iii-config.yaml` and starts Motia in watch mode on port `3111`.
+   This starts the `iii` engine with its workers and the app (`worker-compose.yaml`) on port `3111`.
 
 ---
 
 ## REST API Reference
 
-The REST API runs on port `3111` by default (configurable via `iii-config.yaml`).
+The REST API runs on port `3111` by default (configurable in `iii/config/default-http.yaml`).
 
 **Authentication:** every endpoint except `GET /health` requires an `x-api-key` header matching `MOTIA_MMEDIA_API_KEY`. Missing or wrong keys return `401 {"error": "Unauthorized"}`. If `MOTIA_MMEDIA_API_KEY` is not set, all protected endpoints return 401.
 
-| Method | Endpoint                   | Handler Step       | Description                                                          |
+| Method | Endpoint                   | Function           | Description                                                          |
 | ------ | -------------------------- | ------------------ | -------------------------------------------------------------------- |
 | `GET`  | `/health`                  | `HealthCheck`      | Health and node verification                                         |
 | `GET`  | `/media/:mediaId/metadata` | `MediaGet`         | Retrieve technical EXIF/ffprobe metadata for a processed asset       |
@@ -284,7 +284,7 @@ The `metadata` object that `media.process` reports to MDrive (`data.metadata` in
 
 #### `POST /media/transform`
 
-Dispatches a synchronous-wait media transformation task. The handler stores a pending record in `stateManager`, enqueues a `media.transform` worker job, and polls for completion up to 30 seconds.
+Dispatches a synchronous-wait media transformation task. The handler stores a pending record in the state, enqueues a `media.transform` worker job, and polls for completion up to 30 seconds.
 
 **Request:**
 
@@ -585,14 +585,13 @@ curl -X POST http://localhost:3111/stream/stop \
 
 ## Background Queues & Workflows
 
-Motia orchestrates asynchronous jobs across dedicated worker queues configured in `src/job/`:
+iii runs asynchronous jobs on dedicated in-memory queues, defined in `src/iii/app.ts`:
 
-| Topic / Flow      | Concurrency | Retries | Step               | Description                                                                                                                                                                              |
+| Queue             | Concurrency | Retries | Function           | Description                                                                                                                                                                              |
 | ----------------- | ----------- | ------- | ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `media.process`   | `1`         | `3`     | `MediaProcessor`   | Downloads uploaded file from storage, extracts metadata, standardizes asset filename, uploads to `processed/` path, cleans up temporary source, and sends progress webhooks (60%, 100%). |
-| `media.transform` | `2`         | `3`     | `MediaTransformer` | Executes IPX image resizing/conversion or FFmpeg DASH transcoding, saves output to disk cache, and updates `stateManager` (`media.result`).                                              |
-| `media.optimize`  | `2`         | `3`     | `OptimizeWorker`   | Downloads a URL and re-encodes it to local disk; one video encode at a time. `OptimizeSweep` (cron, every minute) removes expired jobs and fails those lost in a restart.                |
-| `stream.stopped`  | `1`         | `0`     | Event Consumer     | Emitted upon room termination for downstream cleanup.                                                                                                                                    |
+| `media-process`   | `1`         | `3`     | `media::process`   | Downloads uploaded file from storage, extracts metadata, standardizes asset filename, uploads to `processed/` path, cleans up temporary source, and sends progress webhooks (60%, 100%). |
+| `media-transform` | `2`         | `3`     | `media::transform` | Executes IPX image resizing/conversion or FFmpeg DASH transcoding, saves output to disk cache, and updates the state (`media.result`).                                                   |
+| `media-optimize`  | `2`         | `3`     | `optimize::run`    | Downloads a URL and re-encodes it to local disk; one video encode at a time. `optimize::sweep` (cron, every minute) removes expired jobs and fails those lost in a restart.              |
 
 ---
 
@@ -631,7 +630,6 @@ The service is configured via environment variables (loaded through `.env` in de
 | `MOTIA_MMEDIA_OPTIMIZE_STALL_MINUTES`     | `number` | `10`            | Minutes an `/optimize` encode may make no progress.                                                                                  |
 | `MOTIA_MMEDIA_OPTIMIZE_MAX_HOURS`         | `number` | `6`             | Hours an `/optimize` job may work in total.                                                                                          |
 | `MOTIA_MMEDIA_OPTIMIZE_TTL_HOURS`         | `number` | `24`            | Hours a finished `/optimize` job and its files are kept.                                                                             |
-| `STREAMS_PORT`                            | `number` | `3114`          | Local port for `StreamModule` internal streams adapter.                                                                              |
 
 ---
 
@@ -643,13 +641,13 @@ The service is configured via environment variables (loaded through `.env` in de
 All scripts are executed using `bun`:
 
 ```bash
-# Start local development server with watch mode and III flow console
+# Start the engine and the app locally (needs the iii CLI and a .env)
 bun run dev
 
-# Build production bundle with Motia
-bun run build
+# Check types
+bun run typecheck
 
-# Start production server
+# Start the engine and the app without .env
 bun run start
 
 # Run ESLint with auto-fix across codebase
@@ -661,9 +659,6 @@ bun run format
 # Run Gitleaks secret detection
 bun run detect
 
-# Clean compiled build artifacts and temporary Motia cache
-bun run clean
-
 # Build Docker image locally
 bun run docker:build
 
@@ -673,7 +668,7 @@ bun run docker:start
 
 ### End-to-end test (fully local)
 
-`bun run test:e2e` starts a local S3 server (RustFS), an MDrive stub and the real mmedia image from `test/e2e/docker-compose.yml`, then uploads synthetic files and checks the whole upload, metadata and transform path (auth, callbacks, `processed/` copy, idempotency, cleanup). No cloud service is contacted. Needs Docker. Set `E2E_KEEP=1` to leave the stack running afterwards, `E2E_OPS=1` to also check `/optimize` restart recovery, time limits and expiry (about 10 more minutes).
+`bun run test:e2e` starts a local S3 server (RustFS), an MDrive stub and the real mmedia image from `test/e2e/docker-compose.yml`, then uploads synthetic files and checks the whole upload, metadata and transform path (auth, callbacks, `processed/` copy, idempotency, cleanup). No cloud service is contacted. Needs Docker. Set `E2E_KEEP=1` to leave the stack running afterwards, `E2E_OPS=1` to also check `/optimize` restart recovery, time limits and expiry (about 4 more minutes).
 
 ### Git Commit Conventions
 

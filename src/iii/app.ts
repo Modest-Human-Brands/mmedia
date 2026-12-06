@@ -1,19 +1,27 @@
-// Entry of the iii worker. Motia still serves production; routes move here one cycle at a time.
+// Entry of the app: registers every route, queue and job with the iii engine.
 import { http } from '@iii-dev/helpers/http'
 import { CallAction, registerWorker } from 'iii-sdk'
+import { randomUUID } from 'node:crypto'
 import { createReadStream } from 'node:fs'
 import { pipeline } from 'node:stream/promises'
 import hasValidApiKey from '../utils/api-key'
 import healthReport from '../utils/health'
+import { logEncoders } from '../utils/hw-encoders'
+import type { KeyValueStore } from '../utils/key-value-store'
 import { log } from '../utils/log'
+import mediaMetadata from '../utils/media-metadata'
 import { OPTIMIZE_STATE, type OptimizeJob } from '../utils/optimize-job'
 import createOptimizeService from '../utils/optimize-service'
+import createStreamService, { streamRequestSchema } from '../utils/stream-service'
+import createTransformService, { TRANSFORM_MAX_RETRIES, transformRequestSchema, type TransformRequest } from '../utils/transform-service'
+import createUploadService, { uploadEventSchema, type UploadJob } from '../utils/upload-service'
 
-const QUEUE = 'media-optimize'
+const QUEUES = { optimize: 'media-optimize', transform: 'media-transform', process: 'media-process' }
 const RUN = 'optimize::run'
 
 const worker = registerWorker(undefined, { workerName: 'mmedia' })
 const call = <T = unknown>(function_id: string, payload: unknown) => worker.call<unknown, T>({ function_id, payload })
+const enqueue = (function_id: string, queue: string, payload: unknown) => worker.call({ function_id, payload, action: CallAction.Enqueue({ queue }) })
 
 const optimize = createOptimizeService(
   {
@@ -22,13 +30,26 @@ const optimize = createOptimizeService(
     delete: (jobId) => call('state::delete', { scope: OPTIMIZE_STATE, key: jobId }),
     list: async () => (await call<OptimizeJob[] | null>('state::list', { scope: OPTIMIZE_STATE })) ?? [],
   },
-  (message) => worker.call({ function_id: RUN, payload: message, action: CallAction.Enqueue({ queue: QUEUE }) })
+  (message) => enqueue(RUN, QUEUES.optimize, message)
 )
+
+const state: KeyValueStore = {
+  get: (scope, key) => call('state::get', { scope, key }),
+  set: (scope, key, value) => call('state::set', { scope, key, value }),
+  delete: (scope, key) => call('state::delete', { scope, key }),
+}
+const transform = createTransformService(state, (message) => enqueue('media::transform', QUEUES.transform, message))
+const uploads = createUploadService((job) => enqueue('media::process', QUEUES.process, job))
+// Nothing follows from a stopped stream yet
+const streams = createStreamService()
 
 interface Request {
   path_params: Record<string, string>
   body: unknown
+  headers: Record<string, string | string[]>
 }
+
+const invalid = (error: string) => ({ status: 400, body: { error } })
 
 const failure = (id: string, error: unknown) => {
   log.error('Request failed', { handler: id, error: error instanceof Error ? error.message : String(error) })
@@ -55,18 +76,44 @@ worker.registerFunction('auth::require-api-key', async (input: { request?: { hea
   hasValidApiKey(input.request?.headers ?? input.headers ?? {}) ? { action: 'continue' } : { action: 'respond', response: { status_code: 401, body: { error: 'Unauthorized' } } }
 )
 
-// Jobs. The queue must exist before the route that fills it. It lives in memory (see iii/config): the source URL
-// never reaches the disk and a restart drops waiting jobs, which the sweep then marks failed.
+// Queues must exist before the routes that fill them. They live in memory (see iii/config): source URLs never reach
+// the disk and a restart drops waiting jobs. Optimize jobs are then marked failed by the sweep.
 worker.registerFunction(RUN, (message: { jobId: string; url: string }) => optimize.run(message))
-await call('queue::define', {
-  queue: QUEUE,
-  // Video encodes are serialised by the encode lock; the second slot lets images pass a long video.
-  // The job enforces its own time limits, so the queue's limit only has to be far beyond them.
-  config: { concurrency: 2, max_retries: 3, backoff_ms: 1000, timeout_ms: 7 * 24 * 3_600_000, redeliver_on_engine_restart: false },
-})
+worker.registerFunction('media::transform', ({ traceId, ...request }: TransformRequest & { traceId: string }) => transform.run(request, traceId))
+worker.registerFunction('media::process', (job: UploadJob) => uploads.run(job))
+await Promise.all([
+  call('queue::define', {
+    queue: QUEUES.optimize,
+    // Video encodes are serialised by the encode lock; the second slot lets images pass a long video.
+    // The job enforces its own time limits, so the queue's limit only has to be far beyond them.
+    config: { concurrency: 2, max_retries: 3, backoff_ms: 1000, timeout_ms: 7 * 24 * 3_600_000, redeliver_on_engine_restart: false },
+  }),
+  call('queue::define', { queue: QUEUES.transform, config: { concurrency: 2, max_retries: TRANSFORM_MAX_RETRIES, backoff_ms: 1000, timeout_ms: 3_600_000, redeliver_on_engine_restart: false } }),
+  call('queue::define', { queue: QUEUES.process, config: { concurrency: 1, max_retries: 3, backoff_ms: 1000, timeout_ms: 3_600_000, redeliver_on_engine_restart: false } }),
+])
 
 route('GET', '/health', 'health::check', async () => ({ status: 200, body: await healthReport() }), { open: true })
 route('POST', '/optimize', 'optimize::create', ({ body }) => optimize.create(body))
+route('GET', '/media/:mediaId/metadata', 'media::metadata', ({ path_params, headers }) => mediaMetadata(path_params.mediaId ?? '', headers))
+route('POST', '/media/transform', 'media::request-transform', async ({ body }) => {
+  const parsed = transformRequestSchema.safeParse(body)
+  return parsed.success ? transform.request(parsed.data, randomUUID()) : invalid('Invalid transform request')
+})
+route('POST', '/webhook/media/uploads', 'media::receive-upload', async ({ body }) =>
+  uploadEventSchema.safeParse(body).success ? uploads.receive(body) : invalid('Invalid or missing S3-style Records payload')
+)
+
+route('GET', '/stream', 'stream::list', () => streams.list())
+route('POST', '/stream/start', 'stream::start', async ({ body }) => {
+  const parsed = streamRequestSchema.safeParse(body)
+  return parsed.success ? streams.start(parsed.data) : invalid('slug and deviceId required')
+})
+route('POST', '/stream/stop', 'stream::stop', async ({ body }) => {
+  const parsed = streamRequestSchema.safeParse(body)
+  return parsed.success ? streams.stop(parsed.data) : invalid('slug and deviceId required')
+})
+route('GET', '/stream/:slug/:deviceId', 'stream::status', ({ path_params }) => streams.status(path_params.slug ?? '', path_params.deviceId ?? ''))
+
 route('GET', '/optimize/:jobId', 'optimize::status', ({ path_params }) => optimize.status(path_params.jobId ?? ''))
 
 worker.registerFunction(
@@ -89,4 +136,6 @@ observe('GET', '/optimize/:jobId/download', 'optimize::download')
 worker.registerFunction('optimize::sweep', () => optimize.sweep())
 worker.observe({ function_id: 'cron::on-tick', args: { expression: '0 * * * * *' } }, 'optimize::sweep')
 
+// One line at startup: which hardware encoders this node can use
+void logEncoders()
 log.info('mmedia iii worker registered')

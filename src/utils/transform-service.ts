@@ -1,0 +1,169 @@
+// POST /media/transform and its worker, independent of the runtime that serves them.
+import mime from 'mime-types'
+import { createWriteStream } from 'node:fs'
+import { mkdir, stat } from 'node:fs/promises'
+import { Writable } from 'node:stream'
+import { createStorage } from 'unstorage'
+import fsDriver from 'unstorage/drivers/fs'
+import { z } from 'zod'
+import ensureDir from './ensure-dir'
+import generateThumbnail from './generate-thumbnail'
+import { log } from './log'
+import s3Drive from './s3-drive'
+import s3GetFileStream from './s3-get-file-stream'
+import transcodeImage from './transcode-image'
+import transcodeVideo from './transcode-video'
+import type { KeyValueStore } from './key-value-store'
+
+const fs = createStorage({
+  driver: fsDriver({ base: './static' }),
+})
+
+/** Retries after the first attempt, set on the queue that delivers the jobs */
+export const TRANSFORM_MAX_RETRIES = 3
+const TIMEOUT_MS = 30_000
+const POLL_INTERVAL_MS = 300
+
+export const transformRequestSchema = z.object({
+  taskType: z.enum(['transform:image', 'transform:video']),
+  payload: z.object({
+    cacheKey: z.string(),
+    mediaOriginId: z.string(),
+    modifiers: z.record(z.string(), z.string()),
+  }),
+})
+export type TransformRequest = z.infer<typeof transformRequestSchema>
+
+interface Result {
+  status: string
+  streamPath?: string
+  contentType?: string
+  byteLength?: number
+}
+
+export default function createTransformService(state: KeyValueStore, enqueue: (message: TransformRequest & { traceId: string }) => Promise<unknown>) {
+  /** Queues a transform and waits for its result. `traceId` ties the request to the job. */
+  async function request({ taskType, payload }: TransformRequest, traceId: string) {
+    await state.set('media.result', traceId, { status: 'pending' })
+    await enqueue({ taskType, payload, traceId })
+
+    const deadline = Date.now() + TIMEOUT_MS
+
+    while (Date.now() < deadline) {
+      const result = await state.get<Result>('media.result', traceId)
+
+      if (result?.status === 'done') {
+        await state.delete('media.result', traceId) // cleanup
+        return { status: 200 as const, body: { streamPath: result.streamPath!, contentType: result.contentType!, byteLength: result.byteLength! } }
+      }
+
+      if (result?.status === 'error') {
+        await state.delete('media.result', traceId)
+        return { status: 500 as const, body: { error: 'Media transform failed' } }
+      }
+
+      await new Promise((res) => setTimeout(res, POLL_INTERVAL_MS))
+    }
+
+    return { status: 504 as const, body: { error: 'Timed out waiting for media transform' } }
+  }
+
+  async function run({ taskType, payload }: TransformRequest, traceId: string) {
+    const { cacheKey, mediaOriginId, modifiers } = payload
+
+    log.info(`[MediaTransformer] Starting task: ${taskType}`, { mediaOriginId, cacheKey })
+
+    const mediaId = encodeURI(mediaOriginId).replaceAll('/', '_')
+    const sourcePath = `./static/source/${mediaId}`
+    const storageSourceKey = `source/${mediaId}`
+
+    await ensureDir('./static/source')
+
+    try {
+      if (!(await fs.hasItem(storageSourceKey))) {
+        log.info(`[MediaTransformer] Downloading source from storage: ${mediaOriginId}`)
+
+        const { stream } = await s3GetFileStream(s3Drive, encodeURI(mediaOriginId), import.meta.env.MOTIA_MMEDIA_DRIVE_S3_ENDPOINT, import.meta.env.MOTIA_MMEDIA_DRIVE_S3_BUCKET)
+
+        // Stream storage content directly to local disk
+        await stream.pipeTo(Writable.toWeb(createWriteStream(sourcePath)))
+      }
+
+      let finalStreamPath: string
+      let contentType: string
+      let byteLength = 0
+
+      // 3. Execution Branching
+      if (taskType === 'transform:image') {
+        const mimeType = mime.lookup(sourcePath)
+        const isVideoSource = typeof mimeType === 'string' && mimeType.startsWith('video/')
+
+        let processingInput = sourcePath
+        if (isVideoSource) {
+          log.info(`[MediaTransformer:Image] Extracting thumbnail from video source`)
+          await ensureDir('./static/thumbnail')
+          await generateThumbnail(sourcePath, './static/thumbnail', '00:00:00.500')
+          processingInput = `./static/thumbnail/${mediaId.replace(/\.[^/.]+$/, '.jpg')}`
+        }
+        const data = await transcodeImage(processingInput, modifiers)
+
+        // Ensure data is a Buffer and save to storage
+        const fileBuffer = Buffer.isBuffer(data) ? data : Buffer.from(data as any)
+        await fs.setItemRaw(cacheKey, fileBuffer)
+
+        finalStreamPath = `./static/${cacheKey}`
+        contentType = (typeof modifiers.format === 'string' && mime.contentType(modifiers.format)) || 'image/jpeg'
+      } else {
+        // Video-specific logic: DASH output lives in its own folder per cacheKey
+        const videoOutputDir = `./static/${cacheKey}`
+
+        await mkdir(videoOutputDir, { recursive: true })
+        const { mpdFile } = await transcodeVideo(sourcePath, videoOutputDir)
+
+        finalStreamPath = mpdFile
+        contentType = 'application/dash+xml'
+        byteLength = (await stat(mpdFile)).size
+      }
+
+      if (taskType === 'transform:image') {
+        byteLength = ((await fs.getMeta(cacheKey))?.size as number) || 0
+      }
+
+      const response = { streamPath: finalStreamPath, contentType, byteLength }
+
+      log.info(`[MediaTransformer] Task successful`, response)
+
+      await state.set('media.result', traceId, { status: 'done', ...response })
+    } catch (error) {
+      const errorMessage = error instanceof Error ? error.message : String(error)
+      if (errorMessage.includes('VipsJpeg: premature end of JPEG image')) {
+        log.warn(`[MediaTransformer] Corrupted source detected. Purging: ${storageSourceKey}`)
+        await fs.removeItem(storageSourceKey)
+      }
+
+      log.error(`[MediaTransformer] Fatal error during transformation`, { error: errorMessage })
+
+      // Only report failure to the API once the final retry has failed
+      const attempts = ((await state.get<number>('media.attempts', traceId)) ?? 0) + 1
+      if (attempts > TRANSFORM_MAX_RETRIES) {
+        await state.set('media.result', traceId, { status: 'error' })
+        await state.delete('media.attempts', traceId)
+      } else {
+        await state.set('media.attempts', traceId, attempts)
+      }
+
+      throw error
+    } finally {
+      // 4. Memory Management
+      try {
+        if (typeof Bun !== 'undefined') {
+          Bun.gc()
+        }
+      } catch {
+        // Ignore GC errors
+      }
+    }
+  }
+
+  return { request, run }
+}
