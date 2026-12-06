@@ -1,5 +1,35 @@
 # Changelog
 
+## v0.1.11
+
+[compare changes](https://github.com/Modest-Human-Brands/mmedia/compare/v0.1.10...v0.1.11)
+
+### 🚀 Enhancements
+
+- Update Dockerfile for Debian base, add GPU support in docker-compose, and enhance health check ([1b1700d](https://github.com/Modest-Human-Brands/mmedia/commit/1b1700d))
+- Update environment variables, enhance webhook handling, and refactor media processing logic ([627b9c7](https://github.com/Modest-Human-Brands/mmedia/commit/627b9c7))
+- Enhance hardware encoding support, update health check response ([9f5f993](https://github.com/Modest-Human-Brands/mmedia/commit/9f5f993))
+- Add end-to-end testing setup with Docker Compose and drive stub ([476ebc9](https://github.com/Modest-Human-Brands/mmedia/commit/476ebc9))
+- Add video optimization support, enhance job handling, and improve error management ([da0e70a](https://github.com/Modest-Human-Brands/mmedia/commit/da0e70a))
+- Add audio optimization support, enhance media probing, and update related tests ([acaad36](https://github.com/Modest-Human-Brands/mmedia/commit/acaad36))
+- Implement SSIM-based quality gate for image and video optimization, enhance output metadata ([794a531](https://github.com/Modest-Human-Brands/mmedia/commit/794a531))
+- Enhance optimize job handling with progress tracking and time limits ([c3ad3c2](https://github.com/Modest-Human-Brands/mmedia/commit/c3ad3c2))
+
+### 💅 Refactors
+
+- Migrate from Cloudflare R2 to S3-compatible storage ([51b48c5](https://github.com/Modest-Human-Brands/mmedia/commit/51b48c5))
+- Remove unused utility functions and files ([ba6a849](https://github.com/Modest-Human-Brands/mmedia/commit/ba6a849))
+- Remove Motia logging and optimize service, introduce stream and transform services ([33390e1](https://github.com/Modest-Human-Brands/mmedia/commit/33390e1))
+- Rename MOTIA_MMEDIA environment variables to III_MMEDIA ([3b7f279](https://github.com/Modest-Human-Brands/mmedia/commit/3b7f279))
+
+### 🏡 Chore
+
+- Update dependencies and package manager version ([d5394fa](https://github.com/Modest-Human-Brands/mmedia/commit/d5394fa))
+
+### ❤️ Contributors
+
+- Shirsendu Bairagi ([@shba007](https://github.com/shba007))
+
 ## v0.1.10
 
 [compare changes](https://github.com/Modest-Human-Brands/mmedia/compare/v0.1.9...v0.1.10)
