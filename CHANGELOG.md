@@ -1,5 +1,21 @@
 # Changelog
 
+## v0.1.12
+
+[compare changes](https://github.com/Modest-Human-Brands/mmedia/compare/v0.1.11...v0.1.12)
+
+### 🚀 Enhancements
+
+- Implement presigned uploads and zip creation endpoints ([7e793dd](https://github.com/Modest-Human-Brands/mmedia/commit/7e793dd))
+
+### 🏡 Chore
+
+- Update @opentelemetry and @typescript-eslint packages to latest versions ([e000bac](https://github.com/Modest-Human-Brands/mmedia/commit/e000bac))
+
+### ❤️ Contributors
+
+- Shirsendu Bairagi ([@shba007](https://github.com/shba007))
+
 ## v0.1.11
 
 [compare changes](https://github.com/Modest-Human-Brands/mmedia/compare/v0.1.10...v0.1.11)
