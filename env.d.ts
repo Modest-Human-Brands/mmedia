@@ -8,6 +8,10 @@ interface ImportMetaEnv {
   readonly LIVEKIT_API_SECRET: string
 
   readonly III_MMEDIA_HW_ACCEL?: string
+  /** Hours a finished zip is kept before it is deleted (default 8) */
+  readonly III_MMEDIA_ZIP_RETENTION_HOURS?: string
+  /** Origin browsers use to PUT uploads when it differs from III_MMEDIA_DRIVE_S3_ENDPOINT */
+  readonly III_MMEDIA_DRIVE_S3_PUBLIC_ENDPOINT?: string
   readonly III_MMEDIA_TEST_FAIL_HW?: string
   /** Comma-separated hosts that /optimize may fetch even though they are private */
   readonly III_MMEDIA_OPTIMIZE_ALLOW_HOSTS?: string

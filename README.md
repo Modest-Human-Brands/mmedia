@@ -177,16 +177,19 @@ The REST API runs on port `3111` by default (configurable in `iii/config/default
 
 **Authentication:** every endpoint except `GET /health` requires an `x-api-key` header matching `III_MMEDIA_API_KEY`. Missing or wrong keys return `401 {"error": "Unauthorized"}`. If `III_MMEDIA_API_KEY` is not set, all protected endpoints return 401.
 
-| Method | Endpoint                   | Function           | Description                                                          |
-| ------ | -------------------------- | ------------------ | -------------------------------------------------------------------- |
-| `GET`  | `/health`                  | `HealthCheck`      | Health and node verification                                         |
-| `GET`  | `/media/:mediaId/metadata` | `MediaGet`         | Retrieve technical EXIF/ffprobe metadata for a processed asset       |
-| `POST` | `/media/transform`         | `MediaTransformer` | On-demand image/video transformation with synchronous wait           |
-| `POST` | `/webhook/media/uploads`   | `WebhookHandler`   | Bucket upload notification receiver (S3)                             |
-| `GET`  | `/stream`                  | `StreamAllStatus`  | List all active LiveKit broadcast rooms and statuses                 |
-| `GET`  | `/stream/:slug/:deviceId`  | `StreamStatus`     | Query status and playback URLs for a specific stream                 |
-| `POST` | `/stream/start`            | `StreamStart`      | Provision WHIP ingress, multi-quality HLS egress, and raw MP4 egress |
-| `POST` | `/stream/stop`             | `StreamStop`       | Terminate a live broadcast session and clean up LiveKit room         |
+| Method | Endpoint                   | Function           | Description                                                            |
+| ------ | -------------------------- | ------------------ | ---------------------------------------------------------------------- |
+| `GET`  | `/health`                  | `HealthCheck`      | Health and node verification                                           |
+| `GET`  | `/media/:mediaId/metadata` | `MediaGet`         | Retrieve technical EXIF/ffprobe metadata for a processed asset         |
+| `POST` | `/media/transform`         | `MediaTransformer` | On-demand image/video transformation with synchronous wait             |
+| `POST` | `/webhook/media/uploads`   | `WebhookHandler`   | Bucket upload notification receiver (S3)                               |
+| `POST` | `/zip`                     | `ZipCreate`        | Start a zip of processed files in the drive bucket                     |
+| `GET`  | `/zip/:jobId`              | `ZipStatus`        | State of a zip job                                                     |
+| `POST` | `/upload/presign`          | `UploadPresign`    | Signed PUT URLs for `upload/...` keys, so MDrive needs no write access |
+| `GET`  | `/stream`                  | `StreamAllStatus`  | List all active LiveKit broadcast rooms and statuses                   |
+| `GET`  | `/stream/:slug/:deviceId`  | `StreamStatus`     | Query status and playback URLs for a specific stream                   |
+| `POST` | `/stream/start`            | `StreamStart`      | Provision WHIP ingress, multi-quality HLS egress, and raw MP4 egress   |
+| `POST` | `/stream/stop`             | `StreamStop`       | Terminate a live broadcast session and clean up LiveKit room           |
 
 ---
 
@@ -334,6 +337,18 @@ For `transform:video`, DASH output is written to `./static/<cacheKey>/` and the 
 - `504 Gateway Timeout`: `{"error": "Timed out waiting for media transform"}` (exceeded 30,000ms deadline)
 
 ---
+
+### Upload Signing
+
+#### `POST /upload/presign`
+
+Signs PUT URLs for the drive bucket so MDrive can stay read-only on it. Body: `{ "files": [{ "key": "upload/<orgSlug>/<projectKey>/<name>.<ext>", "mimeType": "image/jpeg" }], "expiresIn": 3600 }` (1 to 100 files, 60 s to 24 h). Keys outside `upload/` are refused with `400`. The response is `{ expiresIn, uploads: [{ key, uploadUrl }] }`. URLs use `III_MMEDIA_DRIVE_S3_PUBLIC_ENDPOINT` when set, otherwise `III_MMEDIA_DRIVE_S3_ENDPOINT`.
+
+### Zips
+
+#### `POST /zip` and `GET /zip/:jobId`
+
+MDrive asks for a zip of processed files; MMedia builds it, stores it under `zip/<orgSlug>/<projectKey>/<jobId>.zip` in the drive bucket and deletes it after `III_MMEDIA_ZIP_RETENTION_HOURS` (default 8). Body: `{ "jobId": "zip_ab12cd34ef56", "orgSlug", "projectKey", "files": [{ "name": "photo.jpg", "key": "processed/<orgSlug>/<projectKey>/photo.jpg" }] }` (1 to 100 files, 2 GB in total). `POST` answers `202` with the job; `GET` returns `{ jobId, state: preparing|ready|failed, fileCount, key, bytes, availableUntil, error }`. Sending the same `jobId` again returns the existing job.
 
 ### Storage Webhook Ingestion Layer
 
@@ -614,6 +629,7 @@ The service is configured via environment variables (loaded through `.env` in de
 | `III_MMEDIA_DRIVE_S3_BUCKET`            | `string` | Required        | Bucket name containing uploads (`upload/`) and processed assets (`processed/`).                                                      |
 | `III_MMEDIA_DRIVE_S3_ACCESS_KEY_ID`     | `string` | Required        | S3 access key ID for drive bucket operations.                                                                                        |
 | `III_MMEDIA_DRIVE_S3_SECRET_ACCESS_KEY` | `string` | Required        | S3 secret access key for drive bucket operations.                                                                                    |
+| `III_MMEDIA_DRIVE_S3_PUBLIC_ENDPOINT`   | `string` | `""`            | Origin browsers use for presigned uploads; empty uses the endpoint above.                                                            |
 | `III_MMEDIA_DRIVE_S3_REGION`            | `string` | `"auto"`        | S3 region for drive bucket operations.                                                                                               |
 | `III_MMEDIA_CDN_S3_ENDPOINT`            | `string` | Required        | S3 API endpoint for the public CDN cache bucket.                                                                                     |
 | `III_MMEDIA_CDN_S3_BUCKET`              | `string` | Required        | Bucket name for CDN cache and live stream outputs.                                                                                   |

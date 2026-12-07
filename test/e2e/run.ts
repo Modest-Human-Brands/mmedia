@@ -6,6 +6,7 @@
 //   E2E_OPS=1            also runs the /optimize restart, time limit and expiry checks (restarts mmedia; ~10 min)
 //   E2E_KEEP=1           leaves the stack running
 import { AwsClient } from 'aws4fetch'
+import { unzipSync } from 'fflate'
 import { join } from 'node:path'
 import sharp from 'sharp'
 import iiiChecks from './iii'
@@ -312,6 +313,21 @@ async function main() {
   check('processed/ key is ignored (202, ignored)', ignored.status === 202 && ignoredBody.ignored === true, ignoredBody)
   check('no callback for ignored key', (await stubCalls()).length === 0)
 
+  // ---- Presigned uploads (MDrive signs nothing itself) ----
+  const presignBody = (files: unknown) => ({ method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ files }) })
+  check('presign without api key -> 401', (await mmedia('/upload/presign', presignBody([]), null)).status === 401)
+  check('presign refuses keys outside upload/', (await mmedia('/upload/presign', presignBody([{ key: processedKey(PHOTO), mimeType: 'image/jpeg' }]))).status === 400)
+  const presigned = await mmedia('/upload/presign', presignBody([{ key: uploadKey('photo-0009-0009-0009-001.jpg'), mimeType: 'image/jpeg' }]))
+  const presignedBody = (await presigned.json()) as any
+  const signedUrl: string | undefined = presignedBody.uploads?.[0]?.uploadUrl
+  check('presign returns a signed URL on the public endpoint', presigned.status === 200 && !!signedUrl?.startsWith(S3) && signedUrl.includes('X-Amz-Signature'), presignedBody)
+  if (signedUrl) {
+    const put = await fetch(signedUrl, { method: 'PUT', headers: { 'Content-Type': 'image/jpeg' }, body: photo })
+    check('browser-style PUT to the presigned URL works', put.ok, put.status)
+    check('uploaded object exists', await s3Head(DRIVE_BUCKET, uploadKey('photo-0009-0009-0009-001.jpg')))
+    await s3.fetch(`${S3}/${DRIVE_BUCKET}/${uploadKey('photo-0009-0009-0009-001.jpg')}`, { method: 'DELETE' })
+  }
+
   // ---- Upload + process ----
   await s3Put(DRIVE_BUCKET, uploadKey(PHOTO), photo, 'image/jpeg')
   await s3Put(DRIVE_BUCKET, uploadKey(VIDEO), video, 'video/mp4')
@@ -357,6 +373,38 @@ async function main() {
     processed
   )
   check('upload/ copies removed', remainingUploads.length === 0, remainingUploads)
+
+  // ---- Zips (MDrive never writes to the drive bucket) ----
+  const zipBody = (extra: Record<string, unknown> = {}) => ({
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      jobId: 'zip_e2etest0001',
+      orgSlug: ORG,
+      projectKey: PROJECT,
+      files: [
+        { name: PHOTO, key: processedKey(PHOTO) },
+        { name: VIDEO, key: processedKey(VIDEO) },
+      ],
+      ...extra,
+    }),
+  })
+  check('zip without api key -> 401', (await mmedia('/zip', zipBody(), null)).status === 401)
+  check('zip refuses a key outside the project', (await mmedia('/zip', zipBody({ files: [{ name: 'x.jpg', key: `processed/other-org/${PROJECT}/x.jpg` }] }))).status === 400)
+  check('zip status of an unknown job -> 404', (await mmedia('/zip/zip_unknown000')).status === 404)
+  const zipStarted = await mmedia('/zip', zipBody())
+  check('zip accepted (202)', zipStarted.status === 202, zipStarted.status)
+  const zipDone = await waitFor('zip ready', async () => {
+    const job = (await (await mmedia('/zip/zip_e2etest0001')).json()) as any
+    return job.state === 'ready' || job.state === 'failed' ? job : undefined
+  })
+  check('zip becomes ready with a key and a deadline', zipDone?.state === 'ready' && zipDone.key === `zip/${ORG}/${PROJECT}/zip_e2etest0001.zip` && !!zipDone.availableUntil, zipDone)
+  if (zipDone?.key) {
+    const zipRes = await s3.fetch(`${S3}/${DRIVE_BUCKET}/${zipDone.key}`)
+    const entries = Object.keys(unzipSync(new Uint8Array(await zipRes.arrayBuffer())))
+    check('zip holds both files under their names', entries.sort().join(',') === [PHOTO, VIDEO].sort().join(','), entries)
+  }
+  check('the same job id again returns the job', ((await (await mmedia('/zip', zipBody())).json()) as any).state === 'ready')
 
   // ---- Duplicate event is idempotent ----
   await mmedia('/webhook/media/uploads', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(event(uploadKey(PHOTO))) })

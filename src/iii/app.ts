@@ -12,11 +12,13 @@ import { log } from '../utils/log'
 import mediaMetadata from '../utils/media-metadata'
 import { OPTIMIZE_STATE, type OptimizeJob } from '../utils/optimize-job'
 import createOptimizeService from '../utils/optimize-service'
+import { presign, presignRequestSchema } from '../utils/presign-service'
 import createStreamService, { streamRequestSchema } from '../utils/stream-service'
 import createTransformService, { TRANSFORM_MAX_RETRIES, transformRequestSchema, type TransformRequest } from '../utils/transform-service'
+import createZipService, { ZIP_SCOPE, zipRequestSchema, type ZipJob, type ZipRequest } from '../utils/zip-service'
 import createUploadService, { uploadEventSchema, type UploadJob } from '../utils/upload-service'
 
-const QUEUES = { optimize: 'media-optimize', transform: 'media-transform', process: 'media-process' }
+const QUEUES = { optimize: 'media-optimize', transform: 'media-transform', process: 'media-process', zip: 'media-zip' }
 const RUN = 'optimize::run'
 
 const worker = registerWorker(undefined, { workerName: 'mmedia' })
@@ -40,6 +42,11 @@ const state: KeyValueStore = {
 }
 const transform = createTransformService(state, (message) => enqueue('media::transform', QUEUES.transform, message))
 const uploads = createUploadService((job) => enqueue('media::process', QUEUES.process, job))
+const zips = createZipService(
+  state,
+  (message) => enqueue('zip::run', QUEUES.zip, message),
+  async () => (await call<ZipJob[] | null>('state::list', { scope: ZIP_SCOPE })) ?? []
+)
 // Nothing follows from a stopped stream yet
 const streams = createStreamService()
 
@@ -81,6 +88,7 @@ worker.registerFunction('auth::require-api-key', async (input: { request?: { hea
 worker.registerFunction(RUN, (message: { jobId: string; url: string }) => optimize.run(message))
 worker.registerFunction('media::transform', ({ traceId, ...request }: TransformRequest & { traceId: string }) => transform.run(request, traceId))
 worker.registerFunction('media::process', (job: UploadJob) => uploads.run(job))
+worker.registerFunction('zip::run', (job: ZipRequest) => zips.run(job))
 await Promise.all([
   call('queue::define', {
     queue: QUEUES.optimize,
@@ -89,6 +97,8 @@ await Promise.all([
     config: { concurrency: 2, max_retries: 3, backoff_ms: 1000, timeout_ms: 7 * 24 * 3_600_000, redeliver_on_engine_restart: false },
   }),
   call('queue::define', { queue: QUEUES.transform, config: { concurrency: 2, max_retries: TRANSFORM_MAX_RETRIES, backoff_ms: 1000, timeout_ms: 3_600_000, redeliver_on_engine_restart: false } }),
+  // A build never throws (it saves its failure on the job), so there is nothing to retry
+  call('queue::define', { queue: QUEUES.zip, config: { concurrency: 2, max_retries: 0, backoff_ms: 1000, timeout_ms: 3_600_000, redeliver_on_engine_restart: false } }),
   call('queue::define', { queue: QUEUES.process, config: { concurrency: 1, max_retries: 3, backoff_ms: 1000, timeout_ms: 3_600_000, redeliver_on_engine_restart: false } }),
 ])
 
@@ -102,6 +112,17 @@ route('POST', '/media/transform', 'media::request-transform', async ({ body }) =
 route('POST', '/webhook/media/uploads', 'media::receive-upload', async ({ body }) =>
   uploadEventSchema.safeParse(body).success ? uploads.receive(body) : invalid('Invalid or missing S3-style Records payload')
 )
+
+route('POST', '/upload/presign', 'upload::presign', async ({ body }) => {
+  const parsed = presignRequestSchema.safeParse(body)
+  return parsed.success ? presign(parsed.data) : invalid(parsed.error.issues[0]?.message ?? 'Invalid presign request')
+})
+
+route('POST', '/zip', 'zip::create', async ({ body }) => {
+  const parsed = zipRequestSchema.safeParse(body)
+  return parsed.success ? zips.create(parsed.data) : invalid(parsed.error.issues[0]?.message ?? 'Invalid zip request')
+})
+route('GET', '/zip/:jobId', 'zip::status', ({ path_params }) => zips.status(path_params.jobId ?? ''))
 
 route('GET', '/stream', 'stream::list', () => streams.list())
 route('POST', '/stream/start', 'stream::start', async ({ body }) => {
@@ -132,6 +153,9 @@ worker.registerFunction(
   })
 )
 observe('GET', '/optimize/:jobId/download', 'optimize::download')
+
+worker.registerFunction('zip::sweep', () => zips.sweep())
+worker.observe({ function_id: 'cron::on-tick', args: { expression: '0 */10 * * * *' } }, 'zip::sweep')
 
 worker.registerFunction('optimize::sweep', () => optimize.sweep())
 worker.observe({ function_id: 'cron::on-tick', args: { expression: '0 * * * * *' } }, 'optimize::sweep')

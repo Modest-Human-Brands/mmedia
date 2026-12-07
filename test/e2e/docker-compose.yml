@@ -43,6 +43,7 @@ services:
       III_MMEDIA_SITE_URL: http://site.test
       III_MMEDIA_CDN_HOST: http://cdn.test
       III_MMEDIA_DRIVE_S3_ENDPOINT: http://s3:9000
+      III_MMEDIA_DRIVE_S3_PUBLIC_ENDPOINT: http://localhost:19090
       III_MMEDIA_DRIVE_S3_BUCKET: e2e-drive
       III_MMEDIA_DRIVE_S3_REGION: us-east-1
       III_MMEDIA_DRIVE_S3_ACCESS_KEY_ID: e2e-access-key
