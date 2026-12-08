@@ -1,4 +1,4 @@
-import { $fetch } from 'ofetch'
+import http from './http'
 
 interface DriveStatus {
   filename: string
@@ -13,7 +13,7 @@ export default async function (payload: DriveStatus) {
   const apiKey = import.meta.env.III_MMEDIA_DRIVE_API_KEY
   if (!apiKey) throw new Error('III_MMEDIA_DRIVE_API_KEY is not configured')
 
-  await $fetch('/webhook/uploads/status', {
+  await http('/webhook/uploads/status', {
     baseURL: import.meta.env.III_MMEDIA_DRIVE_URL,
     method: 'PUT',
     headers: { 'x-api-key': apiKey },
