@@ -1,5 +1,17 @@
 # Changelog
 
+## v0.1.13
+
+[compare changes](https://github.com/Modest-Human-Brands/mmedia/compare/v0.1.12...v0.1.13)
+
+### 🚀 Enhancements
+
+- Update HTTP client to use ofetch and refactor notify-drive to utilize new client ([93bc0df](https://github.com/Modest-Human-Brands/mmedia/commit/93bc0df))
+
+### ❤️ Contributors
+
+- Shirsendu Bairagi ([@shba007](https://github.com/shba007))
+
 ## v0.1.12
 
 [compare changes](https://github.com/Modest-Human-Brands/mmedia/compare/v0.1.11...v0.1.12)
