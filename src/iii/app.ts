@@ -4,7 +4,7 @@ import { CallAction, registerWorker } from 'iii-sdk'
 import { randomUUID } from 'node:crypto'
 import { createReadStream } from 'node:fs'
 import { pipeline } from 'node:stream/promises'
-import hasValidApiKey from '../utils/api-key'
+import checkApiKey from '../utils/api-key'
 import healthReport from '../utils/health'
 import { logEncoders } from '../utils/hw-encoders'
 import type { KeyValueStore } from '../utils/key-value-store'
@@ -79,9 +79,10 @@ function observe(method: string, path: string, id: string, open = false) {
   worker.observe({ function_id: 'http::on-request', args: { method, path, middleware_function_ids: open ? [] : ['auth::require-api-key'] } }, id)
 }
 
-worker.registerFunction('auth::require-api-key', async (input: { request?: { headers?: Record<string, string | string[]> }; headers?: Record<string, string | string[]> }) =>
-  hasValidApiKey(input.request?.headers ?? input.headers ?? {}) ? { action: 'continue' } : { action: 'respond', response: { status_code: 401, body: { error: 'Unauthorized' } } }
-)
+worker.registerFunction('auth::require-api-key', async (input: { request?: { headers?: Record<string, string | string[]> }; headers?: Record<string, string | string[]> }) => {
+  const failure = checkApiKey(input.request?.headers ?? input.headers ?? {})
+  return failure ? { action: 'respond', response: failure } : { action: 'continue' }
+})
 
 // Queues must exist before the routes that fill them. They live in memory (see iii/config): source URLs never reach
 // the disk and a restart drops waiting jobs. Optimize jobs are then marked failed by the sweep.

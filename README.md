@@ -175,7 +175,7 @@ Intel QSV: pass the render device (`--device /dev/dri`, or uncomment `devices` i
 
 The REST API runs on port `3111` by default (configurable in `iii/config/default-http.yaml`).
 
-**Authentication:** every endpoint except `GET /health` requires an `x-api-key` header matching `III_MMEDIA_API_KEY`. Missing or wrong keys return `401 {"error": "Unauthorized"}`. If `III_MMEDIA_API_KEY` is not set, all protected endpoints return 401.
+**Authentication:** every endpoint except `GET /health` requires an `x-api-key` header matching `III_MMEDIA_API_KEY`. Missing or wrong keys return `401` and an unset `III_MMEDIA_API_KEY` returns `503`, both in the shared error shape of the services: `{"errors": [{"field": "x-api-key", "message": "…", "code": "unauthorized"}]}` (`code` is `not_configured` for 503).
 
 | Method | Endpoint                   | Function           | Description                                                            |
 | ------ | -------------------------- | ------------------ | ---------------------------------------------------------------------- |
@@ -332,7 +332,7 @@ For `transform:video`, DASH output is written to `./static/<cacheKey>/` and the 
 
 **Error Responses:**
 
-- `401 Unauthorized`: `{"error": "Unauthorized"}`
+- `401 Unauthorized`: `{"errors": [{"field": "x-api-key", "message": "A valid x-api-key header is required.", "code": "unauthorized"}]}`
 - `500 Internal Server Error`: `{"error": "Media transform failed"}` (returned only after the final retry fails)
 - `504 Gateway Timeout`: `{"error": "Timed out waiting for media transform"}` (exceeded 30,000ms deadline)
 
@@ -592,7 +592,7 @@ curl -X POST http://localhost:3111/stream/stop \
 **Error Responses:**
 
 - `400 Bad Request`: `{"error": "slug and deviceId required"}`
-- `401 Unauthorized`: `{"error": "Unauthorized"}`
+- `401 Unauthorized`: `{"errors": [{"field": "x-api-key", "message": "A valid x-api-key header is required.", "code": "unauthorized"}]}`
 - `404 Not Found`: `{"error": "No active room found for event-main_cam-01"}`
 - `502 Bad Gateway`: `{"error": "Stream service unavailable"}` (LiveKit unreachable or failed)
 
