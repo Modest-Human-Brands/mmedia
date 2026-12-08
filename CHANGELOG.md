@@ -1,5 +1,17 @@
 # Changelog
 
+## v0.1.14
+
+[compare changes](https://github.com/Modest-Human-Brands/mmedia/compare/v0.1.13...v0.1.14)
+
+### 💅 Refactors
+
+- Update API key validation to return structured error responses ([43c2b00](https://github.com/Modest-Human-Brands/mmedia/commit/43c2b00))
+
+### ❤️ Contributors
+
+- Shirsendu Bairagi ([@shba007](https://github.com/shba007))
+
 ## v0.1.13
 
 [compare changes](https://github.com/Modest-Human-Brands/mmedia/compare/v0.1.12...v0.1.13)
