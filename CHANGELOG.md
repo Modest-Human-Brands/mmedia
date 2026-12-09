@@ -1,5 +1,17 @@
 # Changelog
 
+## v0.1.18
+
+[compare changes](https://github.com/Modest-Human-Brands/mmedia/compare/v0.1.17...v0.1.18)
+
+### 🚀 Enhancements
+
+- Enhance S3 upload functionality with cache control and update video transformation checks ([c4532ee](https://github.com/Modest-Human-Brands/mmedia/commit/c4532ee))
+
+### ❤️ Contributors
+
+- Shirsendu Bairagi ([@shba007](https://github.com/shba007))
+
 ## v0.1.17
 
 [compare changes](https://github.com/Modest-Human-Brands/mmedia/compare/v0.1.16...v0.1.17)
