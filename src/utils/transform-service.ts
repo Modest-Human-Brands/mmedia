@@ -9,7 +9,10 @@ import { z } from 'zod'
 import ensureDir from './ensure-dir'
 import generateThumbnail from './generate-thumbnail'
 import { log } from './log'
+import path from 'node:path'
+import s3Cdn from './s3-cdn'
 import s3Drive from './s3-drive'
+import s3PutDirectory from './s3-put-directory'
 import s3GetFileStream from './s3-get-file-stream'
 import transcodeImage from './transcode-image'
 import transcodeVideo from './transcode-video'
@@ -38,6 +41,7 @@ export type TransformRequest = z.infer<typeof transformRequestSchema>
 interface Result {
   status: string
   streamPath?: string
+  key?: string
   contentType?: string
   byteLength?: number
 }
@@ -55,7 +59,7 @@ export default function createTransformService(state: KeyValueStore, enqueue: (m
 
       if (result?.status === 'done') {
         await state.delete('media.result', traceId) // cleanup
-        return { status: 200 as const, body: { streamPath: result.streamPath!, contentType: result.contentType!, byteLength: result.byteLength! } }
+        return { status: 200 as const, body: { streamPath: result.streamPath!, key: result.key, contentType: result.contentType!, byteLength: result.byteLength! } }
       }
 
       if (result?.status === 'error') {
@@ -91,6 +95,7 @@ export default function createTransformService(state: KeyValueStore, enqueue: (m
       }
 
       let finalStreamPath: string
+      let finalKey: string | undefined
       let contentType: string
       let byteLength = 0
 
@@ -121,6 +126,11 @@ export default function createTransformService(state: KeyValueStore, enqueue: (m
         await mkdir(videoOutputDir, { recursive: true })
         const { mpdFile } = await transcodeVideo(sourcePath, videoOutputDir)
 
+        // Publish the manifest and its segments to the CDN bucket (the manifest last), where players fetch them
+        const manifest = path.basename(mpdFile)
+        await s3PutDirectory(s3Cdn, videoOutputDir, cacheKey, [manifest])
+
+        finalKey = `${cacheKey}/${manifest}`
         finalStreamPath = mpdFile
         contentType = 'application/dash+xml'
         byteLength = (await stat(mpdFile)).size
@@ -130,7 +140,7 @@ export default function createTransformService(state: KeyValueStore, enqueue: (m
         byteLength = ((await fs.getMeta(cacheKey))?.size as number) || 0
       }
 
-      const response = { streamPath: finalStreamPath, contentType, byteLength }
+      const response = { streamPath: finalStreamPath, ...(finalKey ? { key: finalKey } : {}), contentType, byteLength }
 
       log.info(`[MediaTransformer] Task successful`, response)
 
