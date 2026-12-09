@@ -4,15 +4,14 @@ import path from 'node:path'
 
 import encodeLock from './encode-lock'
 import { getFunctionalEncoders, logEncoders, markEncodersFailed } from './hw-encoders'
+import { parseFrameRate, parseOutTimeSeconds, progressOf, type Progress } from './video-progress'
 
 const SEGMENT_DURATION = 4
-const FPS = 30
-const GOP_SIZE = FPS * SEGMENT_DURATION
 
 const VIDEO_VARIANTS = [
-  { height: 1920, videoBitrate: '3500k' },
   { height: 1080, videoBitrate: '2000k' },
   { height: 720, videoBitrate: '1200k' },
+  { height: 480, videoBitrate: '700k' },
 ]
 
 const AUDIO_VARIANTS = [
@@ -20,22 +19,38 @@ const AUDIO_VARIANTS = [
   { bitrate: '128k', channels: 2 },
 ]
 
-const CODECS = [
+const ALL_CODECS = [
   { name: 'av1', sw: 'libsvtav1', hw: ['av1_nvenc', 'av1_qsv'] },
   { name: 'hevc', sw: 'libx265', hw: ['hevc_nvenc', 'hevc_qsv'] },
   { name: 'vp9', sw: 'libvpx-vp9', hw: ['vp9_qsv'] },
   { name: 'avc', sw: 'libx264', hw: ['h264_nvenc', 'h264_qsv'] },
 ]
 
+/**
+ * Codecs of the ladder, from `III_MMEDIA_VIDEO_CODECS` (comma list of avc, hevc, vp9, av1). H.264 alone plays everywhere
+ * and fits a small container; every extra codec multiplies the memory of the one ffmpeg process, so add them with care.
+ */
+export function selectCodecs(setting: string | undefined = process.env.III_MMEDIA_VIDEO_CODECS) {
+  const wanted = new Set((setting ?? 'avc').split(',').map((name) => name.trim().toLowerCase()))
+  const chosen = ALL_CODECS.filter((codec) => wanted.has(codec.name))
+  return chosen.length > 0 ? chosen : ALL_CODECS.filter((codec) => codec.name === 'avc')
+}
+
 interface Source {
   height: number
   hasAudio: boolean
+  /** Frames per second of the source, kept in the output */
+  fps: number
+  durationSec: number
 }
 
 /** Display height (rotation applied, as ffmpeg autorotates) and whether there is an audio track. */
 async function probeSource(filePath: string): Promise<Source> {
-  const { stdout } = await execa('ffprobe', ['-v', 'error', '-print_format', 'json', '-show_streams', filePath])
-  const { streams } = JSON.parse(stdout) as { streams: { codec_type: string; width?: number; height?: number; side_data_list?: { rotation?: number }[] }[] }
+  const { stdout } = await execa('ffprobe', ['-v', 'error', '-print_format', 'json', '-show_streams', '-show_format', filePath])
+  const { streams, format } = JSON.parse(stdout) as {
+    streams: { codec_type: string; width?: number; height?: number; avg_frame_rate?: string; duration?: string; side_data_list?: { rotation?: number }[] }[]
+    format?: { duration?: string }
+  }
   const video = streams.find((stream) => stream.codec_type === 'video')
   if (!video?.width || !video.height) throw new Error(`No video stream found in file: ${filePath}`)
 
@@ -43,6 +58,8 @@ async function probeSource(filePath: string): Promise<Source> {
   return {
     height: Math.abs(rotation) % 180 === 90 ? video.width : video.height,
     hasAudio: streams.some((stream) => stream.codec_type === 'audio'),
+    fps: parseFrameRate(video.avg_frame_rate),
+    durationSec: Number(format?.duration ?? video.duration) || 0,
   }
 }
 
@@ -56,6 +73,8 @@ function selectVariants(sourceHeight: number) {
 /** Builds the ffmpeg arguments for the given set of usable hardware encoders (empty set = software only). */
 function buildArgs(absoluteFilePath: string, outputName: string, functionalHw: Set<string>, source: Source) {
   const variants = selectVariants(source.height)
+  const CODECS = selectCodecs()
+  const GOP_SIZE = Math.round(source.fps * SEGMENT_DURATION)
   const audioVariants = source.hasAudio ? AUDIO_VARIANTS : []
   const chosen: Record<string, string> = {}
 
@@ -69,7 +88,7 @@ function buildArgs(absoluteFilePath: string, outputName: string, functionalHw: S
   const filterComplex: string[] = []
   for (const variant of variants) {
     const scaleOutLabel = `vscale_${variant.height}`
-    filterComplex.push(`[0:v]scale=trunc(oh*a/2)*2:${variant.height}:flags=lanczos,fps=${FPS}[${scaleOutLabel}]`)
+    filterComplex.push(`[0:v]scale=trunc(oh*a/2)*2:${variant.height}:flags=lanczos,fps=${source.fps}[${scaleOutLabel}]`)
     const splitOutputs = CODECS.map((c) => `[v${variant.height}_${c.name}]`).join('')
     filterComplex.push(`[${scaleOutLabel}]split=${CODECS.length}${splitOutputs}`)
   }
@@ -155,16 +174,16 @@ function buildArgs(absoluteFilePath: string, outputName: string, functionalHw: S
   return { ffmpegArgs, mpdFileName, chosen }
 }
 
-export default async function (filePath: string, outputDir: string) {
+export default async function (filePath: string, outputDir: string, onProgress?: (progress: Progress) => void) {
   if (!filePath || typeof filePath !== 'string') throw new Error('Invalid filePath')
 
   const absoluteFilePath = path.resolve(filePath)
   const outputName = path.basename(filePath.split('_').at(-1)!, path.extname(filePath))
 
-  return encodeLock(() => encode(absoluteFilePath, outputName, outputDir))
+  return encodeLock(() => encode(absoluteFilePath, outputName, outputDir, onProgress))
 }
 
-async function encode(absoluteFilePath: string, outputName: string, outputDir: string) {
+async function encode(absoluteFilePath: string, outputName: string, outputDir: string, onProgress?: (progress: Progress) => void) {
   const source = await probeSource(absoluteFilePath)
 
   // Hardware is tried first when available; a failed hardware run is retried once in software
@@ -188,7 +207,20 @@ async function encode(absoluteFilePath: string, outputName: string, outputDir: s
         throw new Error('Simulated hardware encoder failure')
       }
 
-      await execa('ffmpeg', ffmpegArgs, { cwd: outputDir })
+      const startedAt = Date.now()
+      const child = execa('ffmpeg', ['-hide_banner', '-loglevel', 'warning', '-progress', 'pipe:1', '-nostats', ...ffmpegArgs], { cwd: outputDir, buffer: { stdout: false } })
+      if (onProgress) {
+        let lastReport = 0
+        child.stdout?.on('data', (chunk: Buffer) => {
+          for (const line of chunk.toString().split('\n')) {
+            const encoded = parseOutTimeSeconds(line)
+            if (encoded === undefined || Date.now() - lastReport < 2000) continue
+            lastReport = Date.now()
+            onProgress(progressOf(encoded, source.durationSec, (Date.now() - startedAt) / 1000))
+          }
+        })
+      }
+      await child
       // Software succeeded where hardware failed, so the hardware (not the input) was at fault
       markEncodersFailed(suspects)
       return { success: true, mpdFile: path.join(outputDir, mpdFileName) }

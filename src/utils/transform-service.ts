@@ -1,7 +1,7 @@
 // POST /media/transform and its worker, independent of the runtime that serves them.
 import mime from 'mime-types'
 import { createWriteStream } from 'node:fs'
-import { mkdir, stat } from 'node:fs/promises'
+import { mkdir, rename, rm, stat } from 'node:fs/promises'
 import { Writable } from 'node:stream'
 import { createStorage } from 'unstorage'
 import fsDriver from 'unstorage/drivers/fs'
@@ -29,6 +29,8 @@ const TIMEOUT_MS = 28_000
 const POLL_INTERVAL_MS = 300
 
 export const transformRequestSchema = z.object({
+  /** false: answer 202 with a job id at once and report progress on `GET /media/transform/:jobId` (videos take minutes) */
+  wait: z.boolean().optional(),
   taskType: z.enum(['transform:image', 'transform:video']),
   payload: z.object({
     cacheKey: z.string(),
@@ -40,6 +42,10 @@ export type TransformRequest = z.infer<typeof transformRequestSchema>
 
 interface Result {
   status: string
+  /** Percent done and seconds left, while a video encodes */
+  progress?: number
+  etaSec?: number
+  error?: string
   streamPath?: string
   key?: string
   contentType?: string
@@ -48,9 +54,11 @@ interface Result {
 
 export default function createTransformService(state: KeyValueStore, enqueue: (message: TransformRequest & { traceId: string }) => Promise<unknown>) {
   /** Queues a transform and waits for its result. `traceId` ties the request to the job. */
-  async function request({ taskType, payload }: TransformRequest, traceId: string) {
+  async function request({ taskType, payload, wait }: TransformRequest, traceId: string) {
     await state.set('media.result', traceId, { status: 'pending' })
     await enqueue({ taskType, payload, traceId })
+
+    if (wait === false) return { status: 202 as const, body: { jobId: traceId } }
 
     const deadline = Date.now() + TIMEOUT_MS
 
@@ -71,6 +79,14 @@ export default function createTransformService(state: KeyValueStore, enqueue: (m
     }
 
     return { status: 504 as const, body: { error: 'Timed out waiting for media transform' } }
+  }
+
+  /** Where a queued transform stands. A finished one is dropped once read with `ack`, so the state does not pile up. */
+  async function status(jobId: string, ack = false) {
+    const result = await state.get<Result>('media.result', jobId)
+    if (!result) return { status: 404 as const, body: { error: 'Unknown transform job' } }
+    if (ack && (result.status === 'done' || result.status === 'error')) await state.delete('media.result', jobId)
+    return { status: 200 as const, body: result }
   }
 
   async function run({ taskType, payload }: TransformRequest, traceId: string) {
@@ -120,11 +136,24 @@ export default function createTransformService(state: KeyValueStore, enqueue: (m
         finalStreamPath = `./static/${cacheKey}`
         contentType = (typeof modifiers.format === 'string' && mime.contentType(modifiers.format)) || 'image/jpeg'
       } else {
-        // Video-specific logic: DASH output lives in its own folder per cacheKey
+        // Video-specific logic: DASH output lives in its own folder per cacheKey. It is built beside it and moved into
+        // place only when complete, so a folder at the cache key always holds a whole video (never a failed attempt).
         const videoOutputDir = `./static/${cacheKey}`
+        const workDir = `${videoOutputDir}.tmp-${traceId}`
 
-        await mkdir(videoOutputDir, { recursive: true })
-        const { mpdFile } = await transcodeVideo(sourcePath, videoOutputDir)
+        await rm(workDir, { recursive: true, force: true })
+        await mkdir(workDir, { recursive: true })
+        try {
+          await transcodeVideo(sourcePath, workDir, ({ percent, etaSec }) => {
+            void state.set('media.result', traceId, { status: 'processing', progress: percent, ...(etaSec === undefined ? {} : { etaSec }) })
+          })
+          await rm(videoOutputDir, { recursive: true, force: true })
+          await rename(workDir, videoOutputDir)
+        } catch (error) {
+          await rm(workDir, { recursive: true, force: true })
+          throw error
+        }
+        const mpdFile = path.join(videoOutputDir, `${path.basename(mediaOriginId.split('_').at(-1)!, path.extname(mediaOriginId))}.mpd`)
 
         // Publish the manifest and its segments to the CDN bucket (the manifest last), where players fetch them
         const manifest = path.basename(mpdFile)
@@ -157,7 +186,7 @@ export default function createTransformService(state: KeyValueStore, enqueue: (m
       // Only report failure to the API once the final retry has failed
       const attempts = ((await state.get<number>('media.attempts', traceId)) ?? 0) + 1
       if (attempts > TRANSFORM_MAX_RETRIES) {
-        await state.set('media.result', traceId, { status: 'error' })
+        await state.set('media.result', traceId, { status: 'error', error: shortReason(errorMessage) })
         await state.delete('media.attempts', traceId)
       } else {
         await state.set('media.attempts', traceId, attempts)
@@ -176,5 +205,11 @@ export default function createTransformService(state: KeyValueStore, enqueue: (m
     }
   }
 
-  return { request, run }
+  return { request, run, status }
+}
+
+/** The first line of a failure, without ffmpeg's banner and options, for the status shown to a user. */
+function shortReason(message: string) {
+  if (message.includes('SIGKILL')) return 'The encoder was stopped, most likely for lack of memory'
+  return message.split('\n')[0]!.slice(0, 200)
 }

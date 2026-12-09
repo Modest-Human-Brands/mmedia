@@ -52,6 +52,7 @@ const streams = createStreamService()
 
 interface Request {
   path_params: Record<string, string>
+  query_params?: Record<string, string>
   body: unknown
   headers: Record<string, string | string[]>
 }
@@ -110,6 +111,7 @@ route('POST', '/media/transform', 'media::request-transform', async ({ body }) =
   const parsed = transformRequestSchema.safeParse(body)
   return parsed.success ? transform.request(parsed.data, randomUUID()) : invalid('Invalid transform request')
 })
+route('GET', '/media/transform/:jobId', 'media::transform-status', ({ path_params, query_params }) => transform.status(path_params.jobId ?? '', query_params?.ack === '1'))
 route('POST', '/webhook/media/uploads', 'media::receive-upload', async ({ body }) =>
   uploadEventSchema.safeParse(body).success ? uploads.receive(body) : invalid('Invalid or missing S3-style Records payload')
 )

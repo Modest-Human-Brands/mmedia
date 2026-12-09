@@ -11,6 +11,7 @@ import { join } from 'node:path'
 import sharp from 'sharp'
 import iiiChecks from './iii'
 import optimizeChecks from './optimize'
+import transformVideoChecks from './transform-video'
 import operationChecks from './optimize-operations'
 
 const dir = import.meta.dir
@@ -18,7 +19,8 @@ const GPU = process.env.E2E_GPU === '1'
 const HW_ACCEL = process.env.E2E_HW_ACCEL || 'off'
 const compose = ['docker', 'compose', '-f', join(dir, 'docker-compose.yml'), ...(GPU ? ['-f', join(dir, '../../docker-compose.gpu.yml')] : [])]
 const EXPECT_NVENC = GPU && HW_ACCEL !== 'off'
-const EXPECTED_ENCODERS = EXPECT_NVENC ? 'av1:av1_nvenc,hevc:hevc_nvenc,vp9:libvpx-vp9,avc:h264_nvenc' : 'av1:libsvtav1,hevc:libx265,vp9:libvpx-vp9,avc:libx264'
+// The default ladder is H.264 only (III_MMEDIA_VIDEO_CODECS); the other codecs are opt-in
+const EXPECTED_ENCODERS = EXPECT_NVENC ? 'avc:h264_nvenc' : 'avc:libx264'
 
 const MMEDIA = 'http://localhost:18111'
 const S3 = 'http://localhost:19090'
@@ -494,9 +496,8 @@ async function main() {
   console.log(`      took ${tVid.seconds.toFixed(1)}s, peak GPU encoder load ${maxEncoder}%, peak container CPU ${maxCpu}%, peak memory ${maxMemGiB.toFixed(1)} GiB`)
 
   const reps = await inspectDash('video/dash/sample', 'sample')
-  const expectedReps = ['av1', 'hevc', 'vp9', 'h264'].map((c) => `${c},360`)
-  expectedReps.push('aac', 'aac')
-  check('DASH: source-height video in 4 codecs + 2 audio, all decode cleanly', reps.length === 6 && reps.every((line, i) => line === `${i} ${expectedReps[i]}`), reps)
+  const expectedReps = ['h264,360', 'aac', 'aac']
+  check('DASH: source-height H.264 video + 2 audio, all decode cleanly', reps.length === 3 && reps.every((line, i) => line === `${i} ${expectedReps[i]}`), reps)
 
   const logs = await mmediaLogs()
   const chosen = [...logs.matchAll(/chosen=(\S+)/g)].at(-1)?.[1]
@@ -506,6 +507,7 @@ async function main() {
 
   await health()
   await optimize()
+  await transformVideoChecks({ mmedia, check, waitFor, exec, s3Put, s3Head, s3List, driveBucket: DRIVE_BUCKET, cdnBucket: CDN_BUCKET, ffmpegBytes })
   await streamChecks()
 
   if (process.env.E2E_PROBES === '1') await probes()

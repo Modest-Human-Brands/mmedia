@@ -30,6 +30,8 @@ services:
     # The engine and its workers need longer than the default 10 s to stop cleanly
     stop_grace_period: 30s
     depends_on: [s3, drive]
+    # Same limit as production (docker-compose.media.yml): a ladder that does not fit is killed here too
+    mem_limit: 2g
     ports:
       - '18111:3111'
     environment:
