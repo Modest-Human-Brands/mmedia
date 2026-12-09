@@ -8,6 +8,7 @@ interface Context {
   exec: (script: string, opts?: { allowFail?: boolean }) => Promise<Buffer>
   s3Put: (bucket: string, key: string, body: Uint8Array | string, type: string) => Promise<Response>
   s3Head: (bucket: string, key: string) => Promise<boolean>
+  s3HeadHeaders: (bucket: string, key: string) => Promise<Headers>
   s3List: (bucket: string, prefix?: string) => Promise<string[]>
   driveBucket: string
   cdnBucket: string
@@ -16,7 +17,7 @@ interface Context {
 
 const json = { 'Content-Type': 'application/json' }
 
-export default async function ({ mmedia, check, waitFor, exec, s3Put, s3Head, s3List, driveBucket, cdnBucket, ffmpegBytes }: Context) {
+export default async function ({ mmedia, check, waitFor, exec, s3Put, s3Head, s3HeadHeaders, s3List, driveBucket, cdnBucket, ffmpegBytes }: Context) {
   console.log('\n---- transform video (job status, safe output) ----')
 
   const clip = await ffmpegBytes(
@@ -59,6 +60,12 @@ export default async function ({ mmedia, check, waitFor, exec, s3Put, s3Head, s3
   const keys = await s3List(cdnBucket, `${cacheKey}/`)
   check('manifest and segments are in the CDN bucket under the cache key', keys.includes(`${cacheKey}/${name}.mpd`) && keys.some((k) => k.endsWith('.m4s')), keys.slice(0, 6))
   check('manifest is published (last)', await s3Head(cdnBucket, `${cacheKey}/${name}.mpd`))
+
+  const segment = keys.find((k) => k.endsWith('.m4s'))!
+  const segmentHeaders = await s3HeadHeaders(cdnBucket, segment)
+  const manifestHeaders = await s3HeadHeaders(cdnBucket, `${cacheKey}/${name}.mpd`)
+  check('segments are published as long-lived immutable files', /immutable/.test(segmentHeaders.get('cache-control') ?? ''), segmentHeaders.get('cache-control'))
+  check('the manifest is cached briefly', /max-age=300/.test(manifestHeaders.get('cache-control') ?? ''), manifestHeaders.get('cache-control'))
 
   const ladder = (await exec(`cd /app/static/${cacheKey} && ls ${name}_*_init.mp4 | wc -l`, { allowFail: true })).toString().trim()
   check('ladder is 1080p + 720p + 480p video and 2 audio tracks (5 streams)', ladder === '5', ladder)

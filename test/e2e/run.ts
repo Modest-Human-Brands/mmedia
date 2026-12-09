@@ -73,6 +73,7 @@ const mmedia = (path: string, init: RequestInit = {}, key: string | null = API_K
   fetch(`${MMEDIA}${path}`, { ...init, headers: { ...(key ? { 'x-api-key': key } : {}), ...(init.headers as Record<string, string>) } })
 
 const s3Put = (bucket: string, key: string, body: Uint8Array | string, type: string) => s3.fetch(`${S3}/${bucket}/${key}`, { method: 'PUT', body, headers: { 'Content-Type': type } })
+const s3HeadHeaders = async (bucket: string, key: string) => (await s3.fetch(`${S3}/${bucket}/${key}`, { method: 'HEAD' })).headers
 const s3Head = async (bucket: string, key: string) => (await s3.fetch(`${S3}/${bucket}/${key}`, { method: 'HEAD' })).ok
 
 async function s3List(bucket: string, prefix = ''): Promise<string[]> {
@@ -507,7 +508,7 @@ async function main() {
 
   await health()
   await optimize()
-  await transformVideoChecks({ mmedia, check, waitFor, exec, s3Put, s3Head, s3List, driveBucket: DRIVE_BUCKET, cdnBucket: CDN_BUCKET, ffmpegBytes })
+  await transformVideoChecks({ mmedia, check, waitFor, exec, s3Put, s3Head, s3HeadHeaders, s3List, driveBucket: DRIVE_BUCKET, cdnBucket: CDN_BUCKET, ffmpegBytes })
   await streamChecks()
 
   if (process.env.E2E_PROBES === '1') await probes()

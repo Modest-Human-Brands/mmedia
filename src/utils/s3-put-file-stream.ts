@@ -11,7 +11,7 @@ const defaultOptions: S3PutOptions = {
   bucket: process.env.III_MMEDIA_CDN_S3_BUCKET!,
 }
 
-export default async function (client: AwsClient, objectKey: string, webStream: ReadableStream, byteLength: number, { endpoint, bucket }: S3PutOptions = defaultOptions) {
+export default async function (client: AwsClient, objectKey: string, webStream: ReadableStream, byteLength: number, { endpoint, bucket }: S3PutOptions = defaultOptions, cacheControl?: string) {
   const url = `${endpoint}/${bucket}/${objectKey}`
 
   let res: Response
@@ -22,6 +22,7 @@ export default async function (client: AwsClient, objectKey: string, webStream: 
       headers: {
         'Content-Type': contentType,
         'Content-Length': byteLength.toString(),
+        ...(cacheControl ? { 'Cache-Control': cacheControl } : {}),
       },
       body: await new Response(webStream).blob(),
     })

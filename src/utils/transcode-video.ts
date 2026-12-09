@@ -134,10 +134,9 @@ function buildArgs(absoluteFilePath: string, outputName: string, functionalHw: S
     }
   }
 
-  // Audio streams
-  for (const audioVar of audioVariants) {
-    const currentIdx = outputStreamIndex
-    ffmpegArgs.push('-map', '0:a:0', `-c:a:${currentIdx}`, 'aac', `-b:a:${currentIdx}`, audioVar.bitrate, `-ac:a:${currentIdx}`, `${audioVar.channels}`, `-ar:a:${currentIdx}`, '48000')
+  // Audio streams. ffmpeg numbers the options of a type from 0 within that type (`a:0`, `a:1`), not by output position.
+  for (const [audioIdx, audioVar] of audioVariants.entries()) {
+    ffmpegArgs.push('-map', '0:a:0', `-c:a:${audioIdx}`, 'aac', `-b:a:${audioIdx}`, audioVar.bitrate, `-ac:a:${audioIdx}`, `${audioVar.channels}`, `-ar:a:${audioIdx}`, '48000')
     outputStreamIndex++
   }
 
