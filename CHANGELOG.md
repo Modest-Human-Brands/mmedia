@@ -1,5 +1,17 @@
 # Changelog
 
+## v0.1.15
+
+[compare changes](https://github.com/Modest-Human-Brands/mmedia/compare/v0.1.14...v0.1.15)
+
+### 🚀 Enhancements
+
+- Implement upload polling mechanism and update related configurations ([088d970](https://github.com/Modest-Human-Brands/mmedia/commit/088d970))
+
+### ❤️ Contributors
+
+- Shirsendu Bairagi ([@shba007](https://github.com/shba007))
+
 ## v0.1.14
 
 [compare changes](https://github.com/Modest-Human-Brands/mmedia/compare/v0.1.13...v0.1.14)
