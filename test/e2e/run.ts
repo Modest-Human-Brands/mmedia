@@ -417,6 +417,46 @@ async function main() {
     dupCalls.map((c) => c.status)
   )
 
+  // ---- Upload with no storage event: the poll finds it ----
+  const POLLED = 'photo-0010-0010-0010-001.jpg'
+  await s3Put(DRIVE_BUCKET, uploadKey(POLLED), photo, 'image/jpeg')
+  await waitFor('completed callback for a polled upload', async () => ((await callsFor(POLLED)).some((c) => c.status === 'completed') ? true : undefined), 30_000)
+  const polledSeq = (await callsFor(POLLED)).map((c) => `${c.status}:${c.progressPercent}`)
+  check('poll processes an upload no event announced', polledSeq.join(' -> ') === 'processing:20 -> processing:60 -> completed:100', polledSeq)
+  check('polled upload has a processed copy', await s3Head(DRIVE_BUCKET, processedKey(POLLED)))
+  await sleep(6000)
+  check('later polls do not process it again', (await callsFor(POLLED)).length === polledSeq.length)
+  const lateEvent = await mmedia('/webhook/media/uploads', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(event(uploadKey(POLLED))) })
+  check('an event for an object the poll already queued is accepted', lateEvent.status === 202, lateEvent.status)
+
+  // ---- Webhook: batched records, encoded keys, deleted objects ----
+  const BATCH = ['photo-0011-0011-0011-001.jpg', 'photo-0012-0012-0012-001.jpg']
+  for (const name of BATCH) await s3Put(DRIVE_BUCKET, uploadKey(name), photo, 'image/jpeg')
+  const record = (key: string, eventName?: string) => ({ eventName, s3: { bucket: { name: DRIVE_BUCKET }, object: { key, size: 1 } } })
+  const batch = await mmedia('/webhook/media/uploads', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    // the second key arrives URL-encoded, as S3 sends it
+    body: JSON.stringify({ Records: [record(uploadKey(BATCH[0])), record(uploadKey(BATCH[1]).replace('photo-', 'photo%2D'))] }),
+  })
+  check('webhook batch accepted', batch.status === 202, batch.status)
+  for (const name of BATCH) {
+    await waitFor(`completed callback for ${name}`, async () => ((await callsFor(name)).some((c) => c.status === 'completed') ? true : undefined), 30_000)
+    const seq = (await callsFor(name)).map((c) => `${c.status}:${c.progressPercent}`)
+    check(`batch record processed once: ${name}`, seq.join(' -> ') === 'processing:20 -> processing:60 -> completed:100', seq)
+    check(`batch record has a processed copy: ${name}`, await s3Head(DRIVE_BUCKET, processedKey(name)))
+  }
+  const removed = await mmedia('/webhook/media/uploads', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ Records: [record(uploadKey('photo-0013-0013-0013-001.jpg'), 'ObjectRemoved:Delete')] }),
+  })
+  check('deleted-object event is ignored', removed.status === 202 && ((await removed.json()) as any).ignored === true)
+  check(
+    'malformed record -> 400',
+    (await mmedia('/webhook/media/uploads', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ Records: [{ s3: {} }] }) })).status === 400
+  )
+
   // ---- Metadata route ----
   const mediaId = PHOTO.replace(/\.jpg$/, '')
   const meta = await mmedia(`/media/${mediaId}/metadata`, { headers: { 'x-org-id': ORG } })

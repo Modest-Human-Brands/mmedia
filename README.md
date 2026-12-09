@@ -356,7 +356,7 @@ MDrive asks for a zip of processed files; MMedia builds it, stores it under `zip
 
 Receives S3 bucket object-creation event notifications for keys shaped `upload/<orgSlug>/<projectKey>/<name>.<ext>`. MDrive owns `<name>` and MMedia never renames it. The handler notifies MDrive (`PUT /webhook/uploads/status` with `x-api-key: $III_MMEDIA_DRIVE_API_KEY`) that processing started and queues a `media.process` job, which copies the file to `processed/<orgSlug>/<projectKey>/<name>.<ext>`, reports 60% with extracted metadata and 100% when done, then deletes the upload copy.
 
-Keys outside `upload/` (for example MMedia's own `processed/` writes) return `202` with `ignored: true` and are not queued. Limit the bucket event notification rule to the `upload/` prefix and object-create events.
+Keys outside `upload/` (for example MMedia's own `processed/` writes) return `202` with `ignored: true` and are not queued. Limit the bucket event notification rule to the `upload/` prefix and object-create events. Every record of a batched payload is handled; keys are URL-decoded as S3 sends them (`+` is a space); `ObjectRemoved:*` records are ignored; a batch answers `202` when at least one record was usable and `400` when none was. Files no event announced are picked up by the upload poll (`III_MMEDIA_UPLOAD_POLL_SECONDS`), and an event for a file the poll already queued returns `202` with `deduplicated: true`.
 
 **Request:**
 
@@ -631,6 +631,7 @@ The service is configured via environment variables (loaded through `.env` in de
 | `III_MMEDIA_DRIVE_S3_SECRET_ACCESS_KEY` | `string` | Required        | S3 secret access key for drive bucket operations.                                                                                    |
 | `III_MMEDIA_DRIVE_S3_PUBLIC_ENDPOINT`   | `string` | `""`            | Origin browsers use for presigned uploads; empty uses the endpoint above.                                                            |
 | `III_MMEDIA_DRIVE_S3_REGION`            | `string` | `"auto"`        | S3 region for drive bucket operations.                                                                                               |
+| `III_MMEDIA_UPLOAD_POLL_SECONDS`        | `number` | `60`            | Seconds between scans of `upload/` that queue files no storage event announced. `0` turns it off.                                    |
 | `III_MMEDIA_CDN_S3_ENDPOINT`            | `string` | Required        | S3 API endpoint for the public CDN cache bucket.                                                                                     |
 | `III_MMEDIA_CDN_S3_BUCKET`              | `string` | Required        | Bucket name for CDN cache and live stream outputs.                                                                                   |
 | `III_MMEDIA_CDN_S3_ACCESS_KEY_ID`       | `string` | Required        | S3 access key ID for CDN bucket operations.                                                                                          |

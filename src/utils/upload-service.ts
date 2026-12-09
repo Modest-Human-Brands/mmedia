@@ -10,7 +10,7 @@ import getMediaMetadata from './get-media-metadata'
 import { log } from './log'
 import notifyDrive from './notify-drive'
 import s3Drive from './s3-drive'
-import s3GetAllFiles from './s3-get-all-files'
+import s3GetAllFiles, { s3ListObjects } from './s3-get-all-files'
 import s3GetFileStream from './s3-get-file-stream'
 import s3PutFileStream from './s3-put-file-stream'
 
@@ -39,17 +39,76 @@ export const uploadJobSchema = z.object({
 })
 export type UploadJob = z.infer<typeof uploadJobSchema>
 
+// A key stays remembered while its upload copy exists, and this long after it disappears
+const SEEN_GRACE_MS = 5 * 60_000
+
 export default function createUploadService(enqueue: (job: UploadJob) => Promise<unknown>) {
-  async function receive(body: unknown) {
-    const event = body as { Records?: { s3: { bucket: { name: string }; object: { key: string; size: number } } }[] } | null
-    const record = event?.Records?.[0]
-    if (!record) {
+  // key -> etag the poller last handed on ('*' = a storage event did, whatever its etag). In memory on purpose:
+  // after a restart the poller lists upload/ again and run() skips copies that were already processed.
+  const seen = new Map<string, { etag: string; at: number }>()
+  let polling = false
+
+  // S3-style notifications URL-encode the key and write a space as '+'
+  function decodeKey(raw: string) {
+    try {
+      return decodeURIComponent(raw.replaceAll('+', ' '))
+    } catch {
+      return raw
+    }
+  }
+
+  async function receiveRecord(record: any) {
+    const bucket = record?.s3?.bucket?.name
+    const rawKey = record?.s3?.object?.key
+    if (typeof bucket !== 'string' || typeof rawKey !== 'string') {
       return { status: 400 as const, body: { error: 'Invalid or missing S3-style Records payload' } }
     }
 
-    const bucketName = record.s3.bucket.name
-    const key = record.s3.object.key
+    // A deleted object has nothing to process
+    if (typeof record.eventName === 'string' && record.eventName.startsWith('ObjectRemoved')) {
+      return { status: 202 as const, body: { success: true, ignored: true, message: 'Ignored: not an upload event' } }
+    }
 
+    const key = decodeKey(rawKey)
+
+    // The poller got to this object first: the event adds nothing
+    const prior = seen.get(key)
+    if (prior && prior.etag !== '*' && Date.now() - prior.at < SEEN_GRACE_MS) {
+      return { status: 202 as const, body: { success: true, deduplicated: true, message: 'Already dispatched by the upload poll' } }
+    }
+
+    const result = await accept(bucket, key)
+    if (result.status === 202 && !('ignored' in result.body)) seen.set(key, { etag: '*', at: Date.now() })
+    return result
+  }
+
+  async function receive(body: unknown) {
+    const records = (body as { Records?: unknown[] } | null)?.Records
+    if (!Array.isArray(records) || records.length === 0) {
+      return { status: 400 as const, body: { error: 'Invalid or missing S3-style Records payload' } }
+    }
+
+    const results = []
+    for (const record of records) results.push(await receiveRecord(record))
+    if (results.length === 1) return results[0]
+
+    // A batch: answer 202 when at least one record was usable, so the sender does not retry the whole batch
+    const ok = results.filter((r) => r.status === 202)
+    if (ok.length === 0) return results[0]
+    return {
+      status: 202 as const,
+      body: {
+        success: true,
+        message: 'Dispatched optimization request',
+        records: results.length,
+        dispatched: ok.filter((r) => !('ignored' in r.body) && !('deduplicated' in r.body)).length,
+        invalid: results.length - ok.length,
+      },
+    }
+  }
+
+  /** Validates an upload key, tells MDrive and queues it. Shared by the webhook and the poller. */
+  async function accept(bucketName: string, key: string) {
     // Only react to uploads: writes under processed/ (our own output) must not re-trigger the pipeline
     const [prefix, orgId, projectId, filename] = key.split('/')
     if (prefix !== 'upload') {
@@ -74,6 +133,40 @@ export default function createUploadService(enqueue: (job: UploadJob) => Promise
     log.info('Successfully handed off file upload to background queues extraction step', { filename })
 
     return { status: 202 as const, body: { success: true, message: 'Dispatched optimization request' } }
+  }
+
+  /**
+   * Safety net for lost or missing storage events: lists upload/ and queues every object not yet handed on.
+   * An object is skipped while it is remembered with the same etag, so events and polls never double-process a file.
+   */
+  async function poll() {
+    if (polling) return { queued: 0, skipped: true }
+    polling = true
+    try {
+      const bucket = import.meta.env.III_MMEDIA_DRIVE_S3_BUCKET!
+      const objects = await s3ListObjects(s3Drive, { endpoint: import.meta.env.III_MMEDIA_DRIVE_S3_ENDPOINT!, bucket }, { prefix: 'upload/' })
+      const now = Date.now()
+      const listed = new Set(objects.map((o) => o.key))
+
+      for (const [key, entry] of seen) if (!listed.has(key) && now - entry.at > SEEN_GRACE_MS) seen.delete(key)
+
+      let queued = 0
+      for (const { key, etag } of objects) {
+        if (key.endsWith('/')) continue
+        const entry = seen.get(key)
+        if (entry && (entry.etag === '*' || entry.etag === etag)) continue
+
+        const result = await accept(bucket, key)
+        if (result.status === 202 && !('ignored' in result.body)) {
+          seen.set(key, { etag, at: now })
+          queued++
+        }
+      }
+      if (queued) log.info('Upload poll queued objects', { queued })
+      return { queued, skipped: false }
+    } finally {
+      polling = false
+    }
   }
 
   /** Extracts the metadata of an upload and copies it to the processed/ prefix. Throws so the queue can retry. */
@@ -150,5 +243,5 @@ export default function createUploadService(enqueue: (job: UploadJob) => Promise
     }
   }
 
-  return { receive, run }
+  return { receive, poll, run }
 }

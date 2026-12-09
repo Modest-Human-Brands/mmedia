@@ -1,5 +1,11 @@
 import type { AwsClient } from 'aws4fetch'
 
+export interface S3Object {
+  key: string
+  etag: string
+  size: number
+}
+
 function xmlUnescape(s: string) {
   return s
     .replace(/&lt;/g, '<')
@@ -10,19 +16,25 @@ function xmlUnescape(s: string) {
 }
 
 function parseList(xml: string) {
-  const keys: string[] = []
-  const keyRegex = /<Key>([^<]+)<\/Key>/g
+  const objects: S3Object[] = []
+  const contentsRegex = /<Contents>([\s\S]*?)<\/Contents>/g
   let m: RegExpExecArray | null
-  while ((m = keyRegex.exec(xml))) keys.push(xmlUnescape(m[1]))
+  while ((m = contentsRegex.exec(xml))) {
+    const key = m[1].match(/<Key>([^<]+)<\/Key>/)
+    if (!key) continue
+    const etag = m[1].match(/<ETag>([^<]*)<\/ETag>/)
+    const size = m[1].match(/<Size>(\d+)<\/Size>/)
+    objects.push({ key: xmlUnescape(key[1]), etag: etag ? xmlUnescape(etag[1]).replaceAll('"', '') : '', size: size ? Number(size[1]) : 0 })
+  }
 
   const isTruncated = /<IsTruncated>true<\/IsTruncated>/.test(xml)
   const nextTokenMatch = xml.match(/<NextContinuationToken>([^<]+)<\/NextContinuationToken>/)
   const nextContinuationToken = nextTokenMatch ? xmlUnescape(nextTokenMatch[1]) : undefined
-  return { keys, isTruncated, nextContinuationToken }
+  return { objects, isTruncated, nextContinuationToken }
 }
 
-export default async function (client: AwsClient, cfg: { endpoint: string; bucket: string }, opts: { prefix?: string; maxKeys?: number } = {}): Promise<string[]> {
-  const all: string[] = []
+export async function s3ListObjects(client: AwsClient, cfg: { endpoint: string; bucket: string }, opts: { prefix?: string; maxKeys?: number } = {}): Promise<S3Object[]> {
+  const all: S3Object[] = []
   const maxKeys = Math.min(Math.max(opts.maxKeys || 1000, 1), 1000)
   let continuationToken: string | undefined
 
@@ -41,10 +53,14 @@ export default async function (client: AwsClient, cfg: { endpoint: string; bucke
     }
 
     const xml = await res.text()
-    const { keys, isTruncated, nextContinuationToken } = parseList(xml)
-    for (const k of keys) all.push(k)
+    const { objects, isTruncated, nextContinuationToken } = parseList(xml)
+    for (const o of objects) all.push(o)
     continuationToken = isTruncated ? nextContinuationToken : undefined
   } while (continuationToken)
 
   return all
+}
+
+export default async function (client: AwsClient, cfg: { endpoint: string; bucket: string }, opts: { prefix?: string; maxKeys?: number } = {}): Promise<string[]> {
+  return (await s3ListObjects(client, cfg, opts)).map((o) => o.key)
 }

@@ -161,6 +161,14 @@ worker.observe({ function_id: 'cron::on-tick', args: { expression: '0 */10 * * *
 worker.registerFunction('optimize::sweep', () => optimize.sweep())
 worker.observe({ function_id: 'cron::on-tick', args: { expression: '0 * * * * *' } }, 'optimize::sweep')
 
+// Safety net for lost or missing storage events: list upload/ every III_MMEDIA_UPLOAD_POLL_SECONDS (0 turns it off)
+const pollSeconds = Number(process.env.III_MMEDIA_UPLOAD_POLL_SECONDS ?? 60)
+if (Number.isFinite(pollSeconds) && pollSeconds > 0) {
+  worker.registerFunction('upload::poll', () => uploads.poll())
+  const expression = pollSeconds < 60 ? `*/${Math.floor(pollSeconds)} * * * * *` : `0 */${Math.round(pollSeconds / 60)} * * * *`
+  worker.observe({ function_id: 'cron::on-tick', args: { expression } }, 'upload::poll')
+}
+
 // One line at startup: which hardware encoders this node can use
 void logEncoders()
 log.info('mmedia iii worker registered')
