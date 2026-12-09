@@ -2,7 +2,7 @@
 #   docker compose -f docker-compose.yml -f docker-compose.gpu.yml up -d
 services:
   mmedia:
-    image: ghcr.io/modest-human-brands/mmedia:latest
+    image: ghcr.io/modest-human-brands/mmedia:latest@sha256:4dbd2770abc2351912345246e6967a2a9c4c9e538aea4b5f411e561f0750851f
     container_name: mmedia
     env_file: .env.prod
     ports:
