@@ -1,5 +1,17 @@
 # Changelog
 
+## v0.1.16
+
+[compare changes](https://github.com/Modest-Human-Brands/mmedia/compare/v0.1.15...v0.1.16)
+
+### 🚀 Enhancements
+
+- Add S3 client and dir upload functionality for media publishing ([0e8a3d1](https://github.com/Modest-Human-Brands/mmedia/commit/0e8a3d1))
+
+### ❤️ Contributors
+
+- Shirsendu Bairagi ([@shba007](https://github.com/shba007))
+
 ## v0.1.15
 
 [compare changes](https://github.com/Modest-Human-Brands/mmedia/compare/v0.1.14...v0.1.15)
