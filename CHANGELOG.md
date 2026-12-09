@@ -1,5 +1,17 @@
 # Changelog
 
+## v0.1.17
+
+[compare changes](https://github.com/Modest-Human-Brands/mmedia/compare/v0.1.16...v0.1.17)
+
+### 🚀 Enhancements
+
+- Enhance media transformation service with job status tracking and progress reporting ([31e8ea6](https://github.com/Modest-Human-Brands/mmedia/commit/31e8ea6))
+
+### ❤️ Contributors
+
+- Shirsendu Bairagi ([@shba007](https://github.com/shba007))
+
 ## v0.1.16
 
 [compare changes](https://github.com/Modest-Human-Brands/mmedia/compare/v0.1.15...v0.1.16)
