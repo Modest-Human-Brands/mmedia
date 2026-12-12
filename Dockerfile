@@ -1,5 +1,5 @@
 # The service: the iii engine, its workers and the app in one image.
-FROM oven/bun:1-debian AS deps
+FROM oven/bun:1-debian@sha256:3dddea58e1f8f2240eca906b023fedb944f9a8352515a35309fd0c879fe00aaa AS deps
 
 WORKDIR /app
 
@@ -7,7 +7,7 @@ COPY package.json bun.lock ./
 
 RUN bun install --frozen-lockfile --production
 
-FROM debian:bookworm-slim AS iii-installer
+FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e AS iii-installer
 
 RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certificates jq && rm -rf /var/lib/apt/lists/*
 
@@ -15,7 +15,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certifi
 RUN curl -fsSL https://iii.dev/registry/install/iii/0.27.1.sh -o /tmp/install-iii.sh \
   && III_NON_INTERACTIVE=1 sh /tmp/install-iii.sh --non-interactive
 
-FROM oven/bun:1-slim AS runner
+FROM oven/bun:1-slim@sha256:b780593f3e10918cbdaec3d5a08d52224b9198069a65eb47812085c2ec007643 AS runner
 
 ARG VERSION
 ARG BUILD_TIME
