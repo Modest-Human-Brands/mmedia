@@ -11,7 +11,7 @@
   "type": "module",
   "private": true,
   "engines": {
-    "bun": "^1.2.9",
+    "bun": "^1.4.5",
     "node": "^22.18.0 || ^24.11.0 || >=26.0.0",
     "pnpm": "^9.15.0 || ^10.2.0 || ^11.0.0"
   },
@@ -37,7 +37,7 @@
     "iii-sdk": "0.27.1",
     "image-meta": "^0.3.1",
     "ipx": "^4.1.0",
-    "livekit-server-sdk": "^2.20.1",
+    "livekit-server-sdk": "^2.20.2",
     "mime-types": "^3.0.2",
     "ofetch": "^1.5.1",
     "sharp": "^0.35.6",
